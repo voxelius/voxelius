@@ -7,12 +7,11 @@
 
 #include "shared/world/world_definition.hh"
 
+#include "server/world/biome_source_map.hh"
 #include "server/world/generator_map.hh"
 
 constexpr static std::size_t COLOR_COMPONENTS = 3;
 constexpr static std::size_t SPAWN_COMPONENTS = 3;
-constexpr static long long TARGET_MIN = 0;
-constexpr static long long TARGET_MAX = 99;
 
 static std::string join_path(std::string_view where, std::string_view key)
 {
@@ -136,98 +135,6 @@ static ryml::ConstNodeRef parse_object(ryml::ConstNodeRef object, std::string_vi
     }
 
     return node;
-}
-
-static std::optional<std::vector<std::string>> parse_string_list(ryml::ConstNodeRef object, std::string_view where, const char* key)
-{
-    auto array = parse_array(object, where, key);
-
-    if(array.invalid()) {
-        return std::nullopt;
-    }
-
-    std::vector<std::string> result;
-
-    std::size_t index = 0;
-
-    for(auto child : array.children()) {
-        auto text = utils::parse_string(child);
-
-        if(!text.has_value()) {
-            auto element_where = std::format("{}[{}]", key, index);
-
-            warn_ignored(where, element_where, "a string");
-            return std::nullopt;
-        }
-
-        result.emplace_back(text.value());
-        index += 1;
-    }
-
-    return result;
-}
-
-static std::optional<std::vector<float>> parse_number_list(ryml::ConstNodeRef object, std::string_view where, const char* key)
-{
-    auto array = parse_array(object, where, key);
-
-    if(array.invalid()) {
-        return std::nullopt;
-    }
-
-    std::vector<float> result;
-
-    std::size_t index = 0;
-
-    for(auto child : array.children()) {
-        auto element_where = std::format("{}[{}]", key, index);
-        auto number = utils::parse_arithmetic<double>(child);
-
-        if(!number.has_value() || !std::isfinite(number.value())) {
-            warn_ignored(where, element_where, "a finite number");
-            return std::nullopt;
-        }
-
-        result.push_back(static_cast<float>(number.value()));
-        index += 1;
-    }
-
-    return result;
-}
-
-static std::optional<std::vector<std::uint8_t>> parse_target_list(ryml::ConstNodeRef object, std::string_view where)
-{
-    auto array = parse_array(object, where, "target");
-
-    if(array.invalid()) {
-        return std::nullopt;
-    }
-
-    std::vector<std::uint8_t> result;
-
-    std::size_t index = 0;
-
-    for(auto child : array.children()) {
-        auto element_where = std::format("target[{}]", index);
-        auto integer = utils::parse_integer<long long>(child);
-
-        if(!integer.has_value()) {
-            warn_ignored(where, element_where, "an integer");
-            return std::nullopt;
-        }
-
-        auto target = integer.value();
-
-        if(target < TARGET_MIN || target > TARGET_MAX) {
-            warn_ignored(where, element_where, "in range 0..99");
-            return std::nullopt;
-        }
-
-        result.push_back(static_cast<std::uint8_t>(target));
-        index += 1;
-    }
-
-    return result;
 }
 
 static std::optional<Eigen::Vector3f> parse_color(ryml::ConstNodeRef object, std::string_view where, const char* key)
@@ -402,243 +309,6 @@ static std::optional<WorldVisuals::Stars> parse_stars(ryml::ConstNodeRef object,
     return stars;
 }
 
-static bool parse_nearest_selector(ryml::ConstNodeRef object, BiomeSelector& selector, std::string_view where)
-{
-    auto axes = parse_string_list(object, where, "axes");
-    auto weights = parse_number_list(object, where, "weights");
-
-    if(!axes.has_value() || !weights.has_value()) {
-        msg::log_error("{}: a nearest biome selector needs axes and weights; the world is skipped", where);
-        return false;
-    }
-
-    if(axes->empty()) {
-        msg::log_error("{}: a nearest biome selector needs at least one axis; the world is skipped", where);
-        return false;
-    }
-
-    if(axes->size() != weights->size()) {
-        msg::log_error("{}: axes and weights must have the same length; the world is skipped", where);
-        return false;
-    }
-
-    selector.axes = std::move(axes.value());
-    selector.weights = std::move(weights.value());
-
-    auto entries = parse_array(object, where, "entries");
-
-    if(entries.invalid()) {
-        msg::log_error("{}: a nearest biome selector needs entries; the world is skipped", where);
-        return false;
-    }
-
-    std::size_t index = 0;
-
-    for(auto entry_object : entries.children()) {
-        auto entry_where = std::format("{}.entries[{}]", where, index);
-
-        if(!entry_object.is_map()) {
-            warn_ignored(entry_where, "the entry", "an object");
-            index += 1;
-            continue;
-        }
-
-        auto biome = parse_string(entry_object, entry_where, "biome");
-
-        if(!biome.has_value()) {
-            warn_ignored(entry_where, "biome", "a string");
-            index += 1;
-            continue;
-        }
-
-        auto biome_name = Identifier::from_string(biome.value());
-
-        if(!is_namespaced_identifier(biome_name)) {
-            warn_ignored(entry_where, "biome", "a namespaced identifier");
-            index += 1;
-            continue;
-        }
-
-        auto target = parse_target_list(entry_object, entry_where);
-
-        if(!target.has_value()) {
-            warn_ignored(entry_where, "the entry", "a valid target");
-            index += 1;
-            continue;
-        }
-
-        if(target->size() != selector.weights.size()) {
-            warn_ignored(entry_where, "target", "one value per axis");
-            index += 1;
-            continue;
-        }
-
-        BiomeSelector::Entry entry {};
-        entry.biome_name = biome_name;
-        entry.target = std::move(target.value());
-
-        if(auto priority = parse_integer(entry_object, entry_where, "priority")) {
-            if(priority.value() < 0) {
-                warn_default(entry_where, "priority", "non-negative");
-            }
-            else {
-                entry.priority = static_cast<unsigned>(priority.value());
-            }
-        }
-
-        if(auto offset = parse_number(entry_object, entry_where, "offset")) {
-            entry.offset = static_cast<float>(offset.value());
-        }
-
-        selector.entries.push_back(std::move(entry));
-        index += 1;
-    }
-
-    if(selector.entries.empty()) {
-        msg::log_error("{}: a nearest biome selector has no usable entries; the world is skipped", where);
-        return false;
-    }
-
-    return true;
-}
-
-static bool parse_grid_selector(ryml::ConstNodeRef object, BiomeSelector& selector, std::string_view where)
-{
-    auto axes = parse_string_list(object, where, "axes");
-
-    if(!axes.has_value() || axes->size() != 2) {
-        msg::log_error("{}: a grid biome selector needs exactly two axes; the world is skipped", where);
-        return false;
-    }
-
-    auto grid_size = parse_integer(object, where, "grid_size");
-
-    if(!grid_size.has_value()) {
-        msg::log_error("{}: a grid biome selector needs grid_size; the world is skipped", where);
-        return false;
-    }
-
-    if(grid_size.value() < 1 || grid_size.value() > static_cast<long long>(BIOME_SELECTOR_MAX_GRID_SIZE)) {
-        msg::log_error("{}: grid_size is out of range; the world is skipped", where);
-        return false;
-    }
-
-    auto size = static_cast<std::size_t>(grid_size.value());
-    auto rows = parse_array(object, where, "lookup");
-
-    if(rows.invalid()) {
-        msg::log_error("{}: a grid biome selector needs grid_size rows; the world is skipped", where);
-        return false;
-    }
-
-    std::size_t row_count = 0;
-
-    for(auto row : rows.children()) {
-        row_count += 1;
-    }
-
-    if(row_count != size) {
-        msg::log_error("{}: a grid biome selector needs grid_size rows; the world is skipped", where);
-        return false;
-    }
-
-    selector.axes = std::move(axes.value());
-    selector.grid_size = size;
-    selector.lookup_names.reserve(size * size);
-
-    std::size_t row_index = 0;
-
-    for(auto row : rows.children()) {
-        auto row_where = std::format("{}.lookup[{}]", where, row_index);
-
-        if(!row.is_seq()) {
-            msg::log_error("{}: a grid row needs grid_size entries; the world is skipped", row_where);
-            return false;
-        }
-
-        std::size_t column_count = 0;
-
-        for(auto cell : row.children()) {
-            column_count += 1;
-        }
-
-        if(column_count != size) {
-            msg::log_error("{}: a grid row needs grid_size entries; the world is skipped", row_where);
-            return false;
-        }
-
-        std::size_t column_index = 0;
-
-        for(auto cell : row.children()) {
-            auto entry_where = std::format("{}[{}]", row_where, column_index);
-            auto text = utils::parse_string(cell);
-
-            if(!text.has_value()) {
-                msg::log_error("{}: a grid entry must be a string; the world is skipped", entry_where);
-                return false;
-            }
-
-            auto name = Identifier::from_string(text.value());
-
-            if(!is_namespaced_identifier(name)) {
-                msg::log_error("{}: a grid entry must be a namespaced identifier; the world is skipped", entry_where);
-                return false;
-            }
-
-            selector.lookup_names.push_back(name);
-            column_index += 1;
-        }
-
-        row_index += 1;
-    }
-
-    return true;
-}
-
-static bool parse_selector(ryml::ConstNodeRef object, BiomeSelector& selector, std::string_view where)
-{
-    auto strategy = parse_string(object, where, "strategy");
-
-    if(!strategy.has_value()) {
-        msg::log_error("{}: biome_selector needs a strategy; the world is skipped", where);
-        return false;
-    }
-
-    if(strategy.value() == "constant") {
-        auto biome = parse_string(object, where, "biome");
-
-        if(!biome.has_value()) {
-            msg::log_error("{}: a constant biome selector needs a biome; the world is skipped", where);
-            return false;
-        }
-
-        auto name = Identifier::from_string(biome.value());
-
-        if(!is_namespaced_identifier(name)) {
-            msg::log_error("{}: biome must be a namespaced identifier; the world is skipped", where);
-            return false;
-        }
-
-        selector.strategy = BIOME_SELECTION_CONSTANT;
-        selector.constant_biome_name = name;
-
-        return true;
-    }
-
-    if(strategy.value() == "nearest") {
-        selector.strategy = BIOME_SELECTION_NEAREST;
-        return parse_nearest_selector(object, selector, where);
-    }
-
-    if(strategy.value() == "grid") {
-        selector.strategy = BIOME_SELECTION_GRID;
-        return parse_grid_selector(object, selector, where);
-    }
-
-    msg::log_error("{}: unknown biome selector strategy {}; the world is skipped", where, strategy.value());
-    return false;
-}
-
 static void parse_visuals(ryml::ConstNodeRef object, WorldVisuals& visuals, std::string_view where)
 {
     auto sky = parse_object(object, where, "sky");
@@ -688,19 +358,48 @@ static void parse_visuals(ryml::ConstNodeRef object, WorldVisuals& visuals, std:
     }
 }
 
+static bool parse_biome_source(ServerWorldDefinition* result, ryml::ConstNodeRef object, std::string_view where)
+{
+    auto source = parse_object(object, where, "biome_source");
+
+    if(source.invalid()) {
+        msg::log_error("{}: biome_source is required; the world is skipped", where);
+        return false;
+    }
+
+    auto source_where = join_path(where, "biome_source");
+    auto type = parse_string(source, source_where, "type");
+
+    if(!type.has_value()) {
+        msg::log_error("{}: biome_source needs a type; the world is skipped", source_where);
+        return false;
+    }
+
+    auto definition = biome_source_map::find(type.value());
+
+    if(definition == nullptr) {
+        msg::log_error("{}: unknown biome source {}; the world is skipped", source_where, type.value());
+        return false;
+    }
+
+    auto state = definition->create_state(source, *result, source_where);
+
+    if(state == nullptr) {
+        return false;
+    }
+
+    result->biome_source = definition;
+    result->biome_source_state = std::move(state);
+
+    return true;
+}
+
 std::shared_ptr<ServerWorldDefinition> world_parser::parse_world(std::string_view name, ryml::ConstNodeRef object, std::string_view where)
 {
     auto generator_name = parse_string(object, where, "generator");
 
     if(!generator_name.has_value() || generator_name->empty()) {
         msg::log_error("{}: generator is required; the world is skipped", where);
-        return nullptr;
-    }
-
-    auto selector = parse_object(object, where, "biome_selector");
-
-    if(selector.invalid()) {
-        msg::log_error("{}: biome_selector is required; the world is skipped", where);
         return nullptr;
     }
 
@@ -765,7 +464,7 @@ std::shared_ptr<ServerWorldDefinition> world_parser::parse_world(std::string_vie
         parse_visuals(visuals, result->visuals, join_path(where, "visuals"));
     }
 
-    if(!parse_selector(selector, result->biome_selector, join_path(where, "biome_selector"))) {
+    if(!parse_biome_source(result.get(), object, where)) {
         return nullptr;
     }
 

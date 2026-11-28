@@ -114,6 +114,9 @@ differently.
 - Do not repeat a `const` that the initializer already carries. When a function returns a const reference, `auto&` is enough:
   `auto& palette = style::palette();`, not `const auto&`. Keep `const auto&` when the reference binds a temporary.
 - Write `auto` even when the deduction yields a pointer (`auto world = WorldScope::active();`), not `auto*`.
+- Do not dereference a smart pointer only to pass the object by reference to a helper. Give the helper a pointer or a local value
+  instead; the call site then has no `*`, and the owner stays obvious. Write `parse_biome_source(result.get(), ...)`, not
+  `parse_biome_source(*result, ...)`.
 - When a block of locals comes from deduction, keep them all on `auto`. Do not spell the type between them; put it in the
   initializer instead: `auto elapsed = std::chrono::system_clock::duration(now.time_since_epoch());`.
 - Test a pointer or a handle by itself when it must be present, and compare it with the null value when it must be absent: `if(ptr)` and
@@ -183,6 +186,8 @@ differently.
 - Every compiled source includes the precompiled header of its module first: `#include "client/pch.hh"`, `#include "shared/pch.hh"` or
   `#include "core/pch.hh"`. The build force-includes the same file, so the include is redundant to the compiler. Keep it anyway: it is
   what an editor reads first and what the module owns.
+- A project header includes no standard or third-party header. The module PCH is force-included and supplies them, so a direct include
+  in a project header is redundant. The PCH is the one place that names those dependencies.
 - Sort the other includes by dependency: `core`, then `shared`, then `client` or `server`. clang-format sorts each group.
 - Do not edit `deps/`. A new dependency follows the shape of the current ones: a `deps/<name>/` directory, a `CMakeLists.txt` there that
   defines `deps::<name>`, and an entry in `deps/CMakeLists.txt`.

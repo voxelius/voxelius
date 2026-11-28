@@ -1,16 +1,12 @@
 #ifndef D6B15C7A_9E42_4F10_B3A7_1C0D8E5F2A64
 #define D6B15C7A_9E42_4F10_B3A7_1C0D8E5F2A64
 
-#include "core/identifier.hh"
-
 #include "shared/coord.hh"
-#include "shared/world/biome_selector.hh"
 #include "shared/world/weather.hh"
 #include "shared/world/world_visuals.hh"
 
 struct WorldDefinition {
     std::string name; // World name; also its directory under save/
-    std::string generator_name;
 
     BlockPos::value_type min_y { -64 };
     BlockPos::value_type max_y { 255 };
@@ -19,9 +15,6 @@ struct WorldDefinition {
 
     WorldVisuals visuals;
 
-    BiomeSelector biome_selector;
-
-    std::vector<Identifier> weather_names;
     std::vector<weather_type_id> weather;
 };
 

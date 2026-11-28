@@ -13,7 +13,7 @@
 # builtin:vox2_plains, mymod:custom_biome. A bare vox2_plains is rejected.
 #
 # The vox2 generator is a data-driven surface generator in the style of Minecraft
-# 1.6-1.17: it reads these fields, the biome selector and the biome depth, scale and palettes
+# 1.6-1.17: it reads these fields, the biome source and the biome depth, scale and palettes
 
 overworld:
   default: true
@@ -70,8 +70,8 @@ overworld:
       count: 5120
     clouds: {}
 
-  biome_selector:
-    strategy: nearest
+  biome_source:
+    type: nearest
     axes: [temperature, humidity]
     weights: [1.0, 1.0]
     entries:
@@ -104,6 +104,6 @@ superflat:
     - builtin:overcast
     - builtin:rain
     - builtin:thunderstorm
-  biome_selector:
-    strategy: constant
+  biome_source:
+    type: constant
     biome: builtin:vox2_plains

@@ -30,10 +30,12 @@
 #include "server/net/whitelist.hh"
 #include "server/system/collector.hh"
 #include "server/universe.hh"
+#include "server/world/biome_source_constant.hh"
+#include "server/world/biome_source_nearest.hh"
 #include "server/world/chunk_loader.hh"
 #include "server/world/chunk_unloader.hh"
-#include "server/world/superflat_generator.hh"
-#include "server/world/vox2_generator.hh"
+#include "server/world/generator_superflat.hh"
+#include "server/world/generator_vox2.hh"
 #include "server/world/world.hh"
 #include "server/world/worldgen.hh"
 
@@ -103,8 +105,11 @@ static void wrapped_main(int argc, char** argv)
 
     api_server::register_libraries();
 
-    Vox2::register_generator();
-    Superflat::register_generator();
+    ConstantBiomeSource::register_source();
+    NearestBiomeSource::register_source();
+
+    Vox2Generator::register_generator();
+    SuperflatGenerator::register_generator();
 
     shared_game::init();
     server_game::init();

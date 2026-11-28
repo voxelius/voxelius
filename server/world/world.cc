@@ -14,6 +14,7 @@
 
 #include "server/utils/heightmap.hh"
 #include "server/utils/rotate.hh"
+#include "server/world/biome_source_map.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/placement_scatter.hh"
 
@@ -141,22 +142,26 @@ biome_id_type ServerWorld::biome_at(const BlockPosXZ& pos)
     cpos[0] = static_cast<ChunkPosXZ::value_type>(pos[0] >> constant::CHUNK_SIZE_LOG2);
     cpos[1] = static_cast<ChunkPosXZ::value_type>(pos[1] >> constant::CHUNK_SIZE_LOG2);
 
-    auto& slice = sample_biomes(cpos);
+    auto& chunk = sample_biomes(cpos);
 
     auto lx = static_cast<std::size_t>(pos[0] & (constant::CHUNK_SIZE - 1));
     auto lz = static_cast<std::size_t>(pos[1] & (constant::CHUNK_SIZE - 1));
 
     auto index = lx + lz * constant::CHUNK_SIZE;
 
-    return slice[index];
+    return chunk.blocks[index];
 }
 
-const BiomeSlice& ServerWorld::sample_biomes(const ChunkPosXZ& pos)
+const BiomeChunk& ServerWorld::sample_biomes(const ChunkPosXZ& pos)
 {
     auto entry = get_biome_entry(pos);
 
     std::call_once(entry->init_flag, [this, pos, entry] {
-        m_server_definition->generator->generate_biomes(this, pos, entry->data);
+        auto source = m_server_definition->biome_source;
+
+        assert(source);
+
+        source->fill(this, pos, entry->data);
     });
 
     return entry->data;

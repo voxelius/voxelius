@@ -1,12 +1,11 @@
 #ifndef B7D9F1C3_3E5A_4B2D_9C6F_8A0E2C4D6F71
 #define B7D9F1C3_3E5A_4B2D_9C6F_8A0E2C4D6F71
 
-#include <random>
-
 #include "shared/world/biome_slice.hh"
 #include "shared/world/world.hh"
 
 #include "server/constant.hh"
+#include "server/world/biome_source.hh"
 #include "server/world/columns.hh"
 #include "server/world/placement_rule.hh"
 #include "server/world/world_definition.hh"
@@ -25,12 +24,13 @@ public:
     constexpr const GeneratorDefinition* generator(void) const;
 
     constexpr void* generator_state(void) const;
+    constexpr void* biome_source_state(void) const;
 
     const CachedEntropy& sample_entropy(const ChunkPosXZ& pos);
     std::uint64_t entropy_at(const BlockPosXZ& pos);
 
     biome_id_type biome_at(const BlockPosXZ& pos);
-    const BiomeSlice& sample_biomes(const ChunkPosXZ& pos);
+    const BiomeChunk& sample_biomes(const ChunkPosXZ& pos);
 
     std::shared_ptr<ScatterEntry> scatter_entry(const ChunkPosXZ& pos);
 
@@ -57,7 +57,7 @@ private:
 
     struct BiomeEntry final {
         std::once_flag init_flag;
-        BiomeSlice data;
+        BiomeChunk data;
     };
 
     std::shared_ptr<EntropyEntry> find_entropy_entry(const ChunkPosXZ& pos) const;
@@ -96,6 +96,11 @@ constexpr const GeneratorDefinition* ServerWorld::generator(void) const
 constexpr void* ServerWorld::generator_state(void) const
 {
     return m_server_definition->generator_state.get();
+}
+
+constexpr void* ServerWorld::biome_source_state(void) const
+{
+    return m_server_definition->biome_source_state.get();
 }
 
 inline WorldColumns& ServerWorld::columns(void)

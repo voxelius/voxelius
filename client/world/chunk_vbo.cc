@@ -4,8 +4,6 @@
 
 #include "client/world/chunk_mesh.hh"
 
-#include <algorithm>
-
 static constexpr std::size_t INITIAL_CAPACITY = 1024U * 1024U;
 
 GLuint chunk_vbo::handle;

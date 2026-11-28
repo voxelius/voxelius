@@ -1,6 +1,6 @@
 #include "server/pch.hh"
 
-#include "server/world/vox2_generator.hh"
+#include "server/world/generator_vox2.hh"
 
 #include "core/utils/interpolation.hh"
 #include "core/utils/yaml.hh"
@@ -8,17 +8,16 @@
 #include "shared/constant.hh"
 #include "shared/utils/coord.hh"
 #include "shared/world/biome_registry.hh"
-#include "shared/world/biome_selector.hh"
 #include "shared/world/block_registry.hh"
 #include "shared/world/heightmap.hh"
 
 #include "server/utils/climate.hh"
 #include "server/utils/heightmap.hh"
+#include "server/world/biome_source.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/noise_cache_2d.hh"
 #include "server/world/world.hh"
 
-constexpr static int AXIS_COUNT = 2;
 constexpr static int CELL_SIZE = 4;
 constexpr static int VERTICAL_RESOLUTION = 8;
 constexpr static int GRID_SIZE = static_cast<int>(constant::CHUNK_SIZE) / CELL_SIZE + 1;
@@ -57,20 +56,13 @@ constexpr static std::uint64_t SALT_BIOMES = UINT64_C(0xA54FF53A5F1D36F1);
 constexpr static std::uint64_t SALT_DENSITY = UINT64_C(0x6A09E667F3BCC909);
 constexpr static std::uint64_t SALT_STREAM = UINT64_C(0x9E3779B97F4A7C15);
 
-constexpr static std::array<const char*, AXIS_COUNT> AXIS_NAMES {
-    "temperature",
-    "humidity",
-};
-
 static_assert(constant::CHUNK_SIZE % CELL_SIZE == 0);
 static_assert(OCTAVE_WEIGHT_SUM == static_cast<float>((1 << MAX_OCTAVES) - 1));
+static_assert(BIOME_CELL_BORDER >= RELIEF_RADIUS);
 
-struct Vox2BiomeSample final {
-    float temperature { 0.5f };
-    float humidity { 0.5f };
-    float continent { 0.0f };
-    float erosion { 0.5f };
+struct Vox2TerrainSample final {
     float ridge { 0.0f };
+    float temperature { 0.5f };
     bool ocean { false };
     bool deep_ocean { false };
     bool river { false };
@@ -119,24 +111,25 @@ struct Vox2CellTerm final {
 
 struct Vox2State final {
     Vox2Settings settings;
-    const BiomeSelector* selector { nullptr };
     block_id_type bedrock { BLOCK_ID_NULL };
     std::once_flag seed_once;
 
     std::unique_ptr<NoiseCache2D_4x4> continent;
-    std::unique_ptr<NoiseCache2D_4x4> erosion;
-    std::unique_ptr<NoiseCache2D_4x4> region;
     std::unique_ptr<NoiseCache2D_4x4> ridge;
     std::unique_ptr<NoiseCache2D_4x4> river;
     std::unique_ptr<NoiseCache2D_4x4> temperature;
-    std::unique_ptr<NoiseCache2D_4x4> humidity;
 
     std::array<fnl_state, MAX_OCTAVES> lower;
     std::array<fnl_state, MAX_OCTAVES> upper;
     std::array<fnl_state, INTERPOLATION_OCTAVES> interpolation;
 };
 
-static fnl_state make_state(std::mt19937_64& seeder, fnl_noise_type type, fnl_fractal_type fractal, float frequency, int octaves)
+static float maintain_precision(float value)
+{
+    return value - std::floor(value / NOISE_PRECISION + 0.5f) * NOISE_PRECISION;
+}
+
+static fnl_state make_climate_state(std::mt19937_64& seeder, fnl_noise_type type, fnl_fractal_type fractal, float frequency, int octaves)
 {
     auto state = fnlCreateState();
     state.seed = static_cast<int>(seeder() & 0x7FFFFFFF);
@@ -146,11 +139,6 @@ static fnl_state make_state(std::mt19937_64& seeder, fnl_noise_type type, fnl_fr
     state.octaves = octaves;
 
     return state;
-}
-
-static float maintain_precision(float value)
-{
-    return value - std::floor(value / NOISE_PRECISION + 0.5f) * NOISE_PRECISION;
 }
 
 static void seed_field(std::span<fnl_state> states, std::uint64_t seed, int stream)
@@ -178,7 +166,7 @@ static float field_sample(std::span<fnl_state> states, int octave, float x, floa
     return fnlGetNoise3D(&state, sample_x, sample_y, sample_z);
 }
 
-static void apply_relief(const Vox2Settings& settings, const Vox2BiomeSample& sample, float& depth, float& scale)
+static void apply_relief(const Vox2Settings& settings, const Vox2TerrainSample& sample, float& depth, float& scale)
 {
     auto hill = utils::smoothstep(settings.ridge_hills * 0.5f, settings.ridge_mountain, sample.ridge);
     auto mountain = utils::smoothstep(settings.ridge_mountain, settings.ridge_mountain + MOUNTAIN_EDGE, sample.ridge);
@@ -235,26 +223,7 @@ static block_id_type pick(block_id_type value, block_id_type fallback)
     return value;
 }
 
-static biome_id_type select_biome(const BiomeSelector* selector, const Vox2BiomeSample& sample)
-{
-    assert(selector);
-    assert(selector->axes.size() <= AXIS_COUNT);
-
-    std::array<float, AXIS_COUNT> values {};
-
-    for(std::size_t i = 0; i < selector->axes.size(); ++i) {
-        if(selector->axes[i] == AXIS_NAMES[0]) {
-            values[i] = sample.temperature;
-        }
-        else {
-            values[i] = sample.humidity;
-        }
-    }
-
-    return selector->select(std::span<const float>(values.data(), selector->axes.size()));
-}
-
-static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2BiomeSample& sample, BlockPos::value_type surface_y,
+static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2TerrainSample& sample, BlockPos::value_type surface_y,
     const Vox2Settings& settings)
 {
     Vox2SurfaceMaterial result {};
@@ -318,17 +287,6 @@ static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2BiomeS
     return result;
 }
 
-static bool is_known_axis(std::string_view name)
-{
-    for(auto axis : AXIS_NAMES) {
-        if(name == axis) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 static int bedrock_depth(std::uint64_t seed, BlockPos::value_type x, BlockPos::value_type z)
 {
     auto value = static_cast<std::uint64_t>(x) * UINT64_C(0x9E3779B97F4A7C15);
@@ -346,15 +304,19 @@ static void seed_state(Vox2State* state, std::uint64_t seed)
     std::call_once(state->seed_once, [state, seed] {
         std::mt19937_64 seeder(seed ^ SALT_BIOMES);
 
+        auto continent = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0034f, 4);
+        [[maybe_unused]] auto erosion = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0027f, 3);
+        [[maybe_unused]] auto region = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0012f, 2);
+        auto ridge = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2, FNL_FRACTAL_RIDGED, 0.0046f, 4);
+        auto river = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0013f, 3);
+        auto temperature = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.00042f, 3);
+
         state->bedrock = block_registry::find(Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "bedrock"));
 
-        state->continent = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0034f, 4));
-        state->erosion = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0027f, 3));
-        state->region = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0012f, 2));
-        state->ridge = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2, FNL_FRACTAL_RIDGED, 0.0046f, 4));
-        state->river = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0013f, 3));
-        state->temperature = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.00042f, 3));
-        state->humidity = std::make_unique<NoiseCache2D_4x4>(make_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.00058f, 3));
+        state->continent = std::make_unique<NoiseCache2D_4x4>(continent);
+        state->ridge = std::make_unique<NoiseCache2D_4x4>(ridge);
+        state->river = std::make_unique<NoiseCache2D_4x4>(river);
+        state->temperature = std::make_unique<NoiseCache2D_4x4>(temperature);
 
         auto density_seed = seed ^ SALT_DENSITY;
 
@@ -364,19 +326,18 @@ static void seed_state(Vox2State* state, std::uint64_t seed)
     });
 }
 
-static Vox2BiomeSample sample_block(Vox2State* state, BlockPos::value_type block_x, BlockPos::value_type block_z)
+static Vox2TerrainSample sample_terrain(Vox2State* state, BlockPos::value_type block_x, BlockPos::value_type block_z)
 {
     auto& settings = state->settings;
     auto pos = BlockPosXZ(block_x, block_z);
 
-    Vox2BiomeSample result {};
-    result.continent = state->continent->get_slow(pos);
-    result.erosion = utils::normalize_01(state->erosion->get_slow(pos));
+    Vox2TerrainSample result {};
+    auto continent = state->continent->get_slow(pos);
+
     result.ridge = std::clamp(state->ridge->get_slow(pos), 0.0f, 1.0f);
     result.temperature = utils::normalize_01(state->temperature->get_slow(pos));
-    result.humidity = utils::normalize_01(state->humidity->get_slow(pos));
-    result.ocean = result.continent < settings.ocean_level;
-    result.deep_ocean = result.continent < settings.deep_ocean_level;
+    result.ocean = continent < settings.ocean_level;
+    result.deep_ocean = continent < settings.deep_ocean_level;
 
     if(!result.ocean) {
         auto river = std::abs(state->river->get_slow(pos));
@@ -398,9 +359,9 @@ static Vox2BiomeSample sample_block(Vox2State* state, BlockPos::value_type block
     return result;
 }
 
-static Vox2BiomeSample sample_cells(Vox2State* state, int cell_x, int cell_z)
+static Vox2TerrainSample sample_cells(Vox2State* state, int cell_x, int cell_z)
 {
-    return sample_block(state, cell_x * CELL_SIZE, cell_z * CELL_SIZE);
+    return sample_terrain(state, cell_x * CELL_SIZE, cell_z * CELL_SIZE);
 }
 
 static float sample_noise(Vox2State* state, float x, float y, float z)
@@ -481,7 +442,16 @@ static float density_zero_y(const Vox2Settings& settings, float depth_term)
     return (1.0f + offset) * (REFERENCE_HEIGHT * 0.5f) + static_cast<float>(settings.sea_level) - REFERENCE_SEA_LEVEL;
 }
 
-static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z)
+static biome_id_type cell_at(const BiomeChunk& chunk, int cell_x, int cell_z)
+{
+    auto x = static_cast<std::size_t>(cell_x + BIOME_CELL_BORDER);
+    auto z = static_cast<std::size_t>(cell_z + BIOME_CELL_BORDER);
+    auto index = z * BIOME_CELL_GRID + x;
+
+    return chunk.cells[index];
+}
+
+static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, const BiomeChunk& chunk)
 {
     auto& settings = state->settings;
     auto levels = static_cast<int>((settings.max_y - settings.min_y + 1) / VERTICAL_RESOLUTION);
@@ -496,8 +466,8 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z)
     // the vanilla surface generator; the numbers are not free to change
     for(auto cell_z = 0; cell_z < GRID_SIZE; cell_z += 1) {
         for(auto cell_x = 0; cell_x < GRID_SIZE; cell_x += 1) {
+            auto center_biome = cell_at(chunk, cell_x, cell_z);
             auto center_sample = sample_cells(state, chunk_x * CELL_SIZE + cell_x, chunk_z * CELL_SIZE + cell_z);
-            auto center_biome = select_biome(state->selector, center_sample);
             auto center_definition = biome_registry::find_definition(center_biome);
             auto center_depth = 0.1f;
             auto center_scale = 0.2f;
@@ -532,7 +502,7 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z)
             for(auto dz = -RELIEF_RADIUS; dz <= RELIEF_RADIUS; dz += 1) {
                 for(auto dx = -RELIEF_RADIUS; dx <= RELIEF_RADIUS; dx += 1) {
                     auto sample = sample_cells(state, chunk_x * CELL_SIZE + cell_x + dx, chunk_z * CELL_SIZE + cell_z + dz);
-                    auto biome = select_biome(state->selector, sample);
+                    auto biome = cell_at(chunk, cell_x + dx, cell_z + dz);
                     auto definition = biome_registry::find_definition(biome);
                     auto depth = 0.1f;
                     auto scale = 0.2f;
@@ -667,7 +637,8 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z)
 }
 
 template<>
-std::shared_ptr<void> Generator<Vox2>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where)
+std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition,
+    std::string_view where)
 {
     auto values = Vox2Settings {};
     auto defaults = Vox2Settings {};
@@ -757,63 +728,17 @@ std::shared_ptr<void> Generator<Vox2>::create_state(ryml::ConstNodeRef settings,
         values.river_width = defaults.river_width;
     }
 
-    auto& selector = definition.biome_selector;
-
-    if(selector.strategy == BIOME_SELECTION_NEAREST) {
-        for(std::size_t i = 0; i < selector.axes.size(); ++i) {
-            if(!is_known_axis(selector.axes[i])) {
-                msg::log_error("{}: vox2 does not know the {} biome axis; the world is skipped", where, selector.axes[i]);
-                return nullptr;
-            }
-
-            for(std::size_t j = 0; j < i; ++j) {
-                if(selector.axes[i] == selector.axes[j]) {
-                    msg::log_error("{}: the {} biome axis is repeated; the world is skipped", where, selector.axes[i]);
-                    return nullptr;
-                }
-            }
-        }
-
-        if(selector.axes.empty() || selector.axes.size() > static_cast<std::size_t>(AXIS_COUNT)) {
-            msg::log_error("{}: vox2 needs one or two biome axes; the world is skipped", where);
-            return nullptr;
-        }
-    }
-    else if(selector.strategy == BIOME_SELECTION_GRID) {
-        if(selector.axes.size() != static_cast<std::size_t>(AXIS_COUNT)) {
-            msg::log_error("{}: vox2 needs exactly two biome axes; the world is skipped", where);
-            return nullptr;
-        }
-
-        for(auto& axis : selector.axes) {
-            if(!is_known_axis(axis)) {
-                msg::log_error("{}: vox2 does not know the {} biome axis; the world is skipped", where, axis);
-                return nullptr;
-            }
-        }
-
-        if(selector.axes[0] == selector.axes[1]) {
-            msg::log_error("{}: vox2 needs two different biome axes; the world is skipped", where);
-            return nullptr;
-        }
-    }
-    else if(selector.strategy != BIOME_SELECTION_CONSTANT) {
-        msg::log_error("{}: vox2 does not support this biome selector; the world is skipped", where);
-        return nullptr;
-    }
-
     values.min_y = definition.min_y;
     values.max_y = definition.max_y;
 
     auto state = std::make_shared<Vox2State>();
     state->settings = values;
-    state->selector = &definition.biome_selector;
 
     return state;
 }
 
 template<>
-void Generator<Vox2>::generate_biomes(ServerWorld* world, const ChunkPosXZ& pos, BiomeSlice& out)
+ColumnSlice Generator<Vox2Generator>::sample_heightmap(ServerWorld* world, const ChunkPosXZ& pos)
 {
     auto state = static_cast<Vox2State*>(world->generator_state());
 
@@ -821,29 +746,13 @@ void Generator<Vox2>::generate_biomes(ServerWorld* world, const ChunkPosXZ& pos,
 
     seed_state(state, world->seed);
 
-    for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
-        auto lpos = utils::to_local_xz(i);
-        auto bpos = utils::to_block_xz(pos, lpos);
-        auto sample = sample_block(state, bpos.x(), bpos.y());
+    auto& chunk = world->sample_biomes(pos);
 
-        out[i] = select_biome(state->selector, sample);
-    }
+    return build_column(state, pos.x(), pos.y(), chunk);
 }
 
 template<>
-ColumnSlice Generator<Vox2>::sample_heightmap(ServerWorld* world, const ChunkPosXZ& pos)
-{
-    auto state = static_cast<Vox2State*>(world->generator_state());
-
-    assert(state);
-
-    seed_state(state, world->seed);
-
-    return build_column(state, pos.x(), pos.y());
-}
-
-template<>
-bool Generator<Vox2>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes)
+bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes)
 {
     auto& definition = world->definition();
     auto min_section = definition.min_y >> constant::CHUNK_SIZE_LOG2;
@@ -862,8 +771,6 @@ bool Generator<Vox2>::generate_blocks(ServerWorld* world, const ChunkPos& pos, B
     auto cpos_xz = ChunkPosXZ(pos.x(), pos.z());
     auto& settings = state->settings;
 
-    generate_biomes(world, cpos_xz, biomes);
-
     auto& columns = utils::heightmap_probe(world, cpos_xz);
 
     std::array<Vox2SurfaceMaterial, constant::CHUNK_AREA> materials {};
@@ -874,7 +781,7 @@ bool Generator<Vox2>::generate_blocks(ServerWorld* world, const ChunkPos& pos, B
         auto lpos = utils::to_local_xz(i);
         auto bpos = utils::to_block_xz(cpos_xz, lpos);
         auto surface = columns[i].surface_y;
-        auto sample = sample_block(state, bpos.x(), bpos.y());
+        auto sample = sample_terrain(state, bpos.x(), bpos.y());
 
         surfaces[i] = surface;
         bedrock_depths[i] = bedrock_depth(world->seed, bpos.x(), bpos.y());
@@ -923,7 +830,7 @@ bool Generator<Vox2>::generate_blocks(ServerWorld* world, const ChunkPos& pos, B
 }
 
 template<>
-block_id_type Generator<Vox2>::surface_block(ServerWorld* world, const BlockPosXZ& pos, const Column& column)
+block_id_type Generator<Vox2Generator>::surface_block(ServerWorld* world, const BlockPosXZ& pos, const Column& column)
 {
     auto state = static_cast<Vox2State*>(world->generator_state());
 
@@ -932,13 +839,13 @@ block_id_type Generator<Vox2>::surface_block(ServerWorld* world, const BlockPosX
     seed_state(state, world->seed);
 
     auto biome = world->biome_at(pos);
-    auto sample = sample_block(state, pos.x(), pos.y());
+    auto sample = sample_terrain(state, pos.x(), pos.y());
     auto material = resolve_surface(biome, sample, column.surface_y, state->settings);
 
     return material.top;
 }
 
-void Vox2::register_generator(void)
+void Vox2Generator::register_generator(void)
 {
-    generator_map::add<Vox2>("vox2");
+    generator_map::add<Vox2Generator>("vox2");
 }

@@ -1,8 +1,6 @@
 #ifndef D1EFD2D7_28CA_49AD_8D74_DD542D9D9E5B
 #define D1EFD2D7_28CA_49AD_8D74_DD542D9D9E5B
 
-#include <mutex>
-
 #include "client/gui/setting.hh"
 
 namespace gui

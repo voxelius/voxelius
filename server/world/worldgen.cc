@@ -2,14 +2,19 @@
 
 #include "server/world/worldgen.hh"
 
+#include "core/cvar/host.hh"
 #include "core/threading.hh"
+#include "core/utils/crc64.hh"
 
+#include "shared/constant.hh"
 #include "shared/globals.hh"
 #include "shared/world/biome_map.hh"
 #include "shared/world/biome_slice.hh"
+#include "shared/world/block_storage.hh"
 #include "shared/world/chunk.hh"
 #include "shared/world/world.hh"
 
+#include "server/universe.hh"
 #include "server/utils/heightmap.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
@@ -30,6 +35,93 @@ private:
 
 static vx::hash_map<const World*, vx::hash_set<ChunkPos>> s_pending;
 
+template<typename T>
+static bool parse_probe_arg(std::string_view text, T& value)
+{
+    auto begin = text.data();
+    auto end = begin + text.size();
+    auto [ptr, error] = std::from_chars(begin, end, value);
+    return error == std::errc() && ptr == end;
+}
+
+static cvar::status cmd_worldgen_probe(const cvar::Context&, std::span<const std::string_view> args)
+{
+    if(args.size() < 4) {
+        msg::log_warning("usage: worldgen_probe <world> <cx> <cz> <count>");
+        return cvar::status::ARGUMENT;
+    }
+
+    auto world = universe::find(args[0]);
+
+    if(world == nullptr) {
+        msg::log_warning("worldgen_probe: unknown world {}", args[0]);
+        return cvar::status::ARGUMENT;
+    }
+
+    auto cell_x = 0;
+    auto cell_z = 0;
+    auto count = 0;
+    auto parsed = parse_probe_arg(args[1], cell_x);
+
+    parsed = parse_probe_arg(args[2], cell_z) && parsed;
+    parsed = parse_probe_arg(args[3], count) && parsed;
+
+    if(!parsed || count <= 0 || count > 64) {
+        msg::log_warning("worldgen_probe: invalid coordinates or count");
+        return cvar::status::ARGUMENT;
+    }
+
+    auto generator = world->generator();
+
+    if(generator == nullptr) {
+        msg::log_warning("worldgen_probe: the world has no generator");
+        return cvar::status::ARGUMENT;
+    }
+
+    auto& definition = world->definition();
+    auto min_section = definition.min_y >> constant::CHUNK_SIZE_LOG2;
+    auto max_section = definition.max_y >> constant::CHUNK_SIZE_LOG2;
+
+    auto biome_hash = std::uint64_t { 0 };
+    auto column_hash = std::uint64_t { 0 };
+    auto block_hash = std::uint64_t { 0 };
+
+    std::vector<block_id_type> flat(constant::CHUNK_VOLUME);
+
+    for(auto index = 0; index < count; index += 1) {
+        auto chunk_x = static_cast<ChunkPos::value_type>(cell_x + index);
+        auto chunk_z = static_cast<ChunkPos::value_type>(cell_z);
+        auto cpos_xz = ChunkPosXZ(chunk_x, chunk_z);
+        auto& chunk = world->sample_biomes(cpos_xz);
+        auto& biomes = chunk.blocks;
+        auto& columns = utils::heightmap_probe(world.get(), cpos_xz);
+
+        biome_hash = utils::crc64(std::span<const biome_id_type>(biomes), biome_hash);
+        column_hash = utils::crc64(std::span<const Column>(columns), column_hash);
+
+        for(auto section = min_section; section <= max_section; section += 1) {
+            auto section_pos = static_cast<ChunkPos::value_type>(section);
+            auto cpos = ChunkPos(chunk_x, section_pos, chunk_z);
+            auto biomes_copy = biomes;
+
+            BlockStorage blocks;
+            blocks.fill(BLOCK_ID_NULL);
+
+            if(!generator->generate_blocks(world.get(), cpos, blocks, biomes_copy)) {
+                continue;
+            }
+
+            blocks.flatten(std::span<block_id_type>(flat));
+            block_hash = utils::crc64(std::span<const block_id_type>(flat), block_hash);
+        }
+    }
+
+    msg::log_info("worldgen_probe world={} chunks={} biomes={:016X} columns={:016X} blocks={:016X}", args[0], count, biome_hash,
+        column_hash, block_hash);
+
+    return cvar::status::OK;
+}
+
 WorldgenTask::WorldgenTask(std::shared_ptr<World> world, const ChunkPos& pos) : m_world(std::move(world)), m_pos(pos)
 {
     m_blocks.fill(BLOCK_ID_NULL);
@@ -44,8 +136,6 @@ void WorldgenTask::process(void)
 {
     ZoneScopedN("worldgen::process");
 
-    auto biomes = std::make_unique<BiomeSlice>();
-
     auto world = std::static_pointer_cast<ServerWorld>(m_world);
     auto generator = world->generator();
 
@@ -54,6 +144,10 @@ void WorldgenTask::process(void)
         return;
     }
 
+    auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
+    auto& chunk = world->sample_biomes(cpos_xz);
+    auto biomes = std::make_unique<BiomeSlice>(chunk.blocks);
+
     if(!generator->generate_blocks(world.get(), m_pos, m_blocks, *biomes)) {
         status.store(task_status::CANCELLED, std::memory_order_release);
         return;
@@ -61,7 +155,7 @@ void WorldgenTask::process(void)
 
     // The height map is shared by every Y chunk of
     // a column, so the first one to generate warms it
-    utils::heightmap_probe(world.get(), ChunkPosXZ(m_pos.x(), m_pos.z()));
+    utils::heightmap_probe(world.get(), cpos_xz);
 
     m_biomes = std::move(biomes);
 }
@@ -88,7 +182,9 @@ void WorldgenTask::finalize(void)
 
 void worldgen::init(void)
 {
-    // empty
+    auto& worldgen_probe_binding = cvar::bind_cmd("worldgen_probe");
+    worldgen_probe_binding.set_help("Dump a stable worldgen hash for a few chunks");
+    worldgen_probe_binding.connect<&cmd_worldgen_probe>();
 }
 
 void worldgen::shutdown(void)

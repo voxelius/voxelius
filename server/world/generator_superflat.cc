@@ -1,13 +1,12 @@
 #include "server/pch.hh"
 
-#include "server/world/superflat_generator.hh"
+#include "server/world/generator_superflat.hh"
 
 #include "core/utils/yaml.hh"
 
 #include "shared/constant.hh"
 #include "shared/utils/coord.hh"
 #include "shared/world/biome_registry.hh"
-#include "shared/world/biome_selector.hh"
 #include "shared/world/block_registry.hh"
 #include "shared/world/world.hh"
 
@@ -24,7 +23,7 @@ struct SuperflatState final {
 };
 
 template<>
-std::shared_ptr<void> Generator<Superflat>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition,
+std::shared_ptr<void> Generator<SuperflatGenerator>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition,
     std::string_view where)
 {
     SuperflatSettings values;
@@ -55,11 +54,6 @@ std::shared_ptr<void> Generator<Superflat>::create_state(ryml::ConstNodeRef sett
         values.filler_depth = static_cast<BlockPos::value_type>(headroom);
     }
 
-    if(definition.biome_selector.strategy != BIOME_SELECTION_CONSTANT) {
-        msg::log_error("{}: superflat needs a constant biome selector; the world is skipped", where);
-        return nullptr;
-    }
-
     auto state = std::make_shared<SuperflatState>();
     state->settings = values;
 
@@ -67,7 +61,7 @@ std::shared_ptr<void> Generator<Superflat>::create_state(ryml::ConstNodeRef sett
 }
 
 template<>
-ColumnSlice Generator<Superflat>::sample_heightmap(ServerWorld* world, const ChunkPosXZ&)
+ColumnSlice Generator<SuperflatGenerator>::sample_heightmap(ServerWorld* world, const ChunkPosXZ&)
 {
     auto state = static_cast<SuperflatState*>(world->generator_state());
 
@@ -83,16 +77,7 @@ ColumnSlice Generator<Superflat>::sample_heightmap(ServerWorld* world, const Chu
 }
 
 template<>
-void Generator<Superflat>::generate_biomes(ServerWorld* world, const ChunkPosXZ&, BiomeSlice& out)
-{
-    auto& definition = world->definition();
-    auto& selector = definition.biome_selector;
-
-    out.fill(selector.constant_biome);
-}
-
-template<>
-bool Generator<Superflat>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes)
+bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes)
 {
     auto& definition = world->definition();
     auto min_y = definition.min_y >> constant::CHUNK_SIZE_LOG2;
@@ -106,11 +91,8 @@ bool Generator<Superflat>::generate_blocks(ServerWorld* world, const ChunkPos& p
 
     assert(state);
 
-    auto& selector = definition.biome_selector;
-    auto biome = selector.constant_biome;
+    auto biome = biomes[0];
     auto biome_def = biome_registry::find_definition(biome);
-
-    biomes.fill(biome);
 
     auto surface_y = state->settings.surface_y;
     auto filler_depth = state->settings.filler_depth;
@@ -149,19 +131,16 @@ bool Generator<Superflat>::generate_blocks(ServerWorld* world, const ChunkPos& p
 }
 
 template<>
-block_id_type Generator<Superflat>::surface_block(ServerWorld* world, const BlockPosXZ& pos, const Column& column)
+block_id_type Generator<SuperflatGenerator>::surface_block(ServerWorld* world, const BlockPosXZ& pos, const Column& column)
 {
-    auto& definition = world->definition();
-    auto biome_def = biome_registry::find_definition(definition.biome_selector.constant_biome);
-
-    if(biome_def) {
+    if(auto biome_def = biome_registry::find_definition(world->biome_at(pos))) {
         return biome_def->palette_land_surface.cached;
     }
 
     return BLOCK_ID_NULL;
 }
 
-void Superflat::register_generator(void)
+void SuperflatGenerator::register_generator(void)
 {
-    generator_map::add<Superflat>("superflat");
+    generator_map::add<SuperflatGenerator>("superflat");
 }

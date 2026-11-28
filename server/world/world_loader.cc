@@ -5,7 +5,6 @@
 #include "core/exception.hh"
 #include "core/utils/physfs.hh"
 
-#include "shared/world/biome_registry.hh"
 #include "shared/world/weather.hh"
 #include "shared/world/weather_registry.hh"
 #include "shared/world/world_definition.hh"
@@ -55,71 +54,11 @@ static bool is_valid_directory(std::string_view value)
     return true;
 }
 
-static bool resolve_biomes(WorldDefinition& definition, std::string_view where)
+static void resolve_weather(ServerWorldDefinition* definition, std::string_view where)
 {
-    auto& selector = definition.biome_selector;
+    definition->weather.clear();
 
-    if(selector.strategy == BIOME_SELECTION_CONSTANT) {
-        auto biome = biome_registry::find(selector.constant_biome_name);
-
-        if(biome == BIOME_ID_NULL) {
-            msg::log_error("{}: unknown biome {}; the world is skipped", where, selector.constant_biome_name.full_string());
-            return false;
-        }
-
-        selector.constant_biome = biome;
-
-        return true;
-    }
-
-    if(selector.strategy == BIOME_SELECTION_GRID) {
-        selector.lookup.clear();
-        selector.lookup.reserve(selector.lookup_names.size());
-
-        for(const auto& name : selector.lookup_names) {
-            auto biome = biome_registry::find(name);
-
-            if(biome == BIOME_ID_NULL) {
-                msg::log_error("{}: unknown biome {}; the world is skipped", where, name.full_string());
-                return false;
-            }
-
-            selector.lookup.push_back(biome);
-        }
-
-        selector.finalize();
-
-        return true;
-    }
-
-    std::erase_if(selector.entries, [&](BiomeSelector::Entry& entry) {
-        auto biome = biome_registry::find(entry.biome_name);
-
-        if(biome == BIOME_ID_NULL) {
-            msg::log_warning("{}: unknown biome {}; the entry is ignored", where, entry.biome_name.full_string());
-            return true;
-        }
-
-        entry.biome = biome;
-
-        return false;
-    });
-
-    if(selector.entries.empty()) {
-        msg::log_error("{}: a nearest biome selector has no usable entries; the world is skipped", where);
-        return false;
-    }
-
-    selector.finalize();
-
-    return true;
-}
-
-static void resolve_weather(WorldDefinition& definition, std::string_view where)
-{
-    definition.weather.clear();
-
-    for(const auto& name : definition.weather_names) {
+    for(const auto& name : definition->weather_names) {
         auto weather = weather_registry::find(name);
 
         if(weather == WEATHER_ID_NULL) {
@@ -127,7 +66,7 @@ static void resolve_weather(WorldDefinition& definition, std::string_view where)
             continue;
         }
 
-        definition.weather.push_back(weather);
+        definition->weather.push_back(weather);
     }
 }
 
@@ -218,11 +157,7 @@ std::vector<std::shared_ptr<ServerWorldDefinition>> world_loader::load(void)
     for(auto& item : parsed) {
         auto where = std::format("{}: {}", path_text, item->name);
 
-        if(!resolve_biomes(*item, where)) {
-            continue;
-        }
-
-        resolve_weather(*item, where);
+        resolve_weather(item.get(), where);
 
         result.push_back(std::move(item));
     }

@@ -7,7 +7,6 @@ struct GeneratorDefinition final {
     std::shared_ptr<void> (*create_state)(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where);
     ColumnSlice (*sample_heightmap)(ServerWorld* world, const ChunkPosXZ& pos);
     bool (*generate_blocks)(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes);
-    void (*generate_biomes)(ServerWorld* world, const ChunkPosXZ& pos, BiomeSlice& out);
     block_id_type (*surface_block)(ServerWorld* world, const BlockPosXZ& pos, const Column& column);
 };
 
@@ -34,7 +33,6 @@ void generator_map::add(std::string_view name)
     definition.create_state = &Generator<T>::create_state;
     definition.sample_heightmap = &Generator<T>::sample_heightmap;
     definition.generate_blocks = &Generator<T>::generate_blocks;
-    definition.generate_biomes = &Generator<T>::generate_biomes;
     definition.surface_block = &Generator<T>::surface_block;
 
     detail::add(name, definition);

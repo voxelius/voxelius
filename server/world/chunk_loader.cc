@@ -255,18 +255,15 @@ void LoadTask::process(void)
         // with the chunk and must not be probed on send
         utils::heightmap_probe(world.get(), cpos_xz);
 
-        if(auto generator = world->generator()) {
-            if(m_world->has_biomes(cpos_xz)) {
-                return;
-            }
+        if(m_world->has_biomes(cpos_xz)) {
+            return;
+        }
 
-            auto biomes = std::make_unique<BiomeSlice>();
+        auto& chunk = world->sample_biomes(cpos_xz);
+        auto biomes = std::make_unique<BiomeSlice>(chunk.blocks);
 
-            generator->generate_biomes(world.get(), cpos_xz, *biomes);
-
-            if(biomes->has_any()) {
-                m_biomes = std::move(biomes);
-            }
+        if(biomes->has_any()) {
+            m_biomes = std::move(biomes);
         }
     }
 }

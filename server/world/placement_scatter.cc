@@ -185,7 +185,8 @@ static biome_id_type biome_cached(const PlacementContext& context, ScatterScanCa
     auto it = cache.biomes.find(cpos);
 
     if(it == cache.biomes.cend()) {
-        auto& slice = context.world->sample_biomes(cpos);
+        auto& chunk = context.world->sample_biomes(cpos);
+        auto& slice = chunk.blocks;
         auto inserted = cache.biomes.emplace(cpos, &slice);
         it = inserted.first;
     }
