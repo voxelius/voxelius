@@ -15,6 +15,11 @@ constexpr static std::int32_t LAYERED_RIVER = -3;
 constexpr static std::int32_t LAYERED_BEACH = -4;
 constexpr static std::int32_t LAYERED_LAND = 0;
 constexpr static int LAYERED_CONTINENT_SCALE = 2048;
+constexpr static int LAYERED_CONTINENT_CELL_SIZE = 2;
+constexpr static int LAYERED_ISLAND_PERCENT = 8;
+constexpr static float LAYERED_OCEAN_THRESHOLD = 0.45f;
+constexpr static int LAYERED_EDGE_RADIUS = 4;
+constexpr static int LAYERED_EDGE_NOISE_CELL = 8;
 constexpr static std::size_t LAYERED_SYMBOL_COUNT = 4;
 
 enum class layered_op : std::uint8_t {
@@ -30,6 +35,8 @@ enum class layered_op : std::uint8_t {
     RIVER_INIT,
     RIVER,
     RIVER_MIX,
+    VORONOI,
+    BIOME_EDGE,
 };
 
 enum class layered_symbol : std::size_t {
@@ -124,6 +131,14 @@ static std::optional<layered_op> layered_op_from_name(std::string_view name)
 
     if(name == "river_mix") {
         return layered_op::RIVER_MIX;
+    }
+
+    if(name == "voronoi") {
+        return layered_op::VORONOI;
+    }
+
+    if(name == "biome_edge") {
+        return layered_op::BIOME_EDGE;
     }
 
     return std::nullopt;
@@ -358,7 +373,15 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
 
             auto& parent = stack.layers[static_cast<std::size_t>(definition.parent)];
 
-            if(definition.op == layered_op::ZOOM || definition.op == layered_op::FUZZY_ZOOM) {
+            if(definition.op == layered_op::VORONOI) {
+                if(parent.scale != 4) {
+                    msg::log_error("{}: biome source layer {} needs a parent at 1:4; the world is skipped", where, id);
+                    return false;
+                }
+
+                definition.scale = 1;
+            }
+            else if(definition.op == layered_op::ZOOM || definition.op == layered_op::FUZZY_ZOOM) {
                 if(parent.scale <= 1 || parent.scale % 2) {
                     msg::log_error("{}: biome source layer {} cannot zoom parent {}; the world is skipped", where, id, parent.id);
                     return false;
@@ -479,12 +502,12 @@ static std::size_t layered_parent_index(const LayeredRect& rect, int x, int z)
     return layered_index(rect, x, z);
 }
 
-static LayeredRect layered_zoom_parent(const LayeredRect& rect)
+static LayeredRect layered_zoom_parent(const LayeredRect& rect, int border)
 {
     auto min_x = layered_floor_div(rect.x, 2);
     auto min_z = layered_floor_div(rect.z, 2);
-    auto max_x = layered_floor_div(rect.x + rect.w - 1, 2);
-    auto max_z = layered_floor_div(rect.z + rect.h - 1, 2);
+    auto max_x = layered_floor_div(rect.x + rect.w - 1, 2) + border;
+    auto max_z = layered_floor_div(rect.z + rect.h - 1, 2) + border;
 
     LayeredRect result;
     result.x = min_x;
@@ -493,6 +516,64 @@ static LayeredRect layered_zoom_parent(const LayeredRect& rect)
     result.h = max_z - min_z + 1;
 
     return result;
+}
+
+static float layered_unit_value(std::uint64_t value)
+{
+    return static_cast<float>(value >> 11) * (1.0f / 9007199254740992.0f);
+}
+
+static float layered_smoothstep(float value)
+{
+    return value * value * (3.0f - 2.0f * value);
+}
+
+static float layered_value_noise(std::uint64_t seed, std::uint64_t salt, int x, int z, int cell_size)
+{
+    auto x0 = layered_floor_div(x, cell_size);
+    auto z0 = layered_floor_div(z, cell_size);
+    auto x1 = x0 + 1;
+    auto z1 = z0 + 1;
+    auto fx = static_cast<float>(x - x0 * cell_size) / static_cast<float>(cell_size);
+    auto fz = static_cast<float>(z - z0 * cell_size) / static_cast<float>(cell_size);
+    auto sx = layered_smoothstep(fx);
+    auto sz = layered_smoothstep(fz);
+    auto v00 = layered_unit_value(layered_hash(seed, salt, x0, z0));
+    auto v10 = layered_unit_value(layered_hash(seed, salt, x1, z0));
+    auto v01 = layered_unit_value(layered_hash(seed, salt, x0, z1));
+    auto v11 = layered_unit_value(layered_hash(seed, salt, x1, z1));
+    auto top = v00 + (v10 - v00) * sx;
+    auto bottom = v01 + (v11 - v01) * sx;
+
+    return top + (bottom - top) * sz;
+}
+
+static std::int32_t layered_majority(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::uint64_t tie)
+{
+    std::array<std::int32_t, 4> values { a, b, c, d };
+    auto best = values[0];
+    auto best_count = 0;
+
+    for(auto value : values) {
+        auto count = 0;
+
+        for(auto other : values) {
+            if(other == value) {
+                count += 1;
+            }
+        }
+
+        if(count > best_count) {
+            best = value;
+            best_count = count;
+        }
+    }
+
+    if(best_count > 1) {
+        return best;
+    }
+
+    return values[static_cast<std::size_t>(tie % values.size())];
 }
 
 static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t value)
@@ -532,10 +613,10 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
     if(layer.op == layered_op::CONTINENT) {
         for(auto z = rect.z; z < rect.z + rect.h; ++z) {
             for(auto x = rect.x; x < rect.x + rect.w; ++x) {
-                auto value = layered_hash(seed, layer.salt, layered_floor_div(x, 4), layered_floor_div(z, 4));
+                auto value = layered_value_noise(seed, layer.salt, x, z, LAYERED_CONTINENT_CELL_SIZE);
                 auto& cell = out[layered_index(rect, x, z)];
 
-                if(value % 100 < 38) {
+                if(value < LAYERED_OCEAN_THRESHOLD) {
                     cell = LAYERED_OCEAN;
                 }
                 else {
@@ -547,10 +628,89 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
         return;
     }
 
+    if(layer.op == layered_op::VORONOI) {
+        LayeredRect parent_rect;
+        parent_rect.x = layered_floor_div(rect.x, 4) - 1;
+        parent_rect.z = layered_floor_div(rect.z, 4) - 1;
+        parent_rect.w = layered_floor_div(rect.x + rect.w - 1, 4) - parent_rect.x + 2;
+        parent_rect.h = layered_floor_div(rect.z + rect.h - 1, 4) - parent_rect.z + 2;
+
+        std::vector<std::int32_t> parent;
+        layered_evaluate(stack, seed, layer.parent, parent_rect, parent);
+
+        for(auto z = rect.z; z < rect.z + rect.h; ++z) {
+            for(auto x = rect.x; x < rect.x + rect.w; ++x) {
+                auto cell_x = layered_floor_div(x, 4);
+                auto cell_z = layered_floor_div(z, 4);
+                auto best_distance = std::numeric_limits<int>::max();
+                auto best_hash = UINT64_MAX;
+                auto best_value = static_cast<std::int32_t>(LAYERED_LAND);
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        auto candidate_x = cell_x + dx;
+                        auto candidate_z = cell_z + dz;
+                        auto hash = layered_hash(seed, layer.salt, candidate_x, candidate_z);
+                        auto jitter_x = static_cast<int>(hash % 5) - 2;
+                        auto jitter_z = static_cast<int>((hash >> 8) % 5) - 2;
+                        auto center_x = candidate_x * 4 + 2 + jitter_x;
+                        auto center_z = candidate_z * 4 + 2 + jitter_z;
+                        auto distance_x = center_x - x;
+                        auto distance_z = center_z - z;
+                        auto distance = distance_x * distance_x + distance_z * distance_z;
+
+                        if(distance > best_distance || (distance == best_distance && hash >= best_hash)) {
+                            continue;
+                        }
+
+                        best_distance = distance;
+                        best_hash = hash;
+                        best_value = parent[layered_parent_index(parent_rect, candidate_x, candidate_z)];
+                    }
+                }
+
+                auto index = layered_index(rect, x, z);
+
+                out[index] = best_value;
+            }
+        }
+
+        return;
+    }
+
     LayeredRect parent_rect;
 
+    if(layer.op == layered_op::BIOME_EDGE) {
+        parent_rect.x = rect.x - LAYERED_EDGE_RADIUS;
+        parent_rect.z = rect.z - LAYERED_EDGE_RADIUS;
+        parent_rect.w = rect.w + LAYERED_EDGE_RADIUS * 2;
+        parent_rect.h = rect.h + LAYERED_EDGE_RADIUS * 2;
+
+        std::vector<std::int32_t> parent;
+        layered_evaluate(stack, seed, layer.parent, parent_rect, parent);
+
+        for(auto z = rect.z; z < rect.z + rect.h; ++z) {
+            for(auto x = rect.x; x < rect.x + rect.w; ++x) {
+                auto noise_x = layered_value_noise(seed, layer.salt, x, z, LAYERED_EDGE_NOISE_CELL);
+                auto noise_z = layered_value_noise(seed, layer.salt ^ UINT64_C(0xD1B54A32D192ED03), x, z, LAYERED_EDGE_NOISE_CELL);
+                auto offset_x = static_cast<int>((noise_x - 0.5f) * 2.0f * static_cast<float>(LAYERED_EDGE_RADIUS));
+                auto offset_z = static_cast<int>((noise_z - 0.5f) * 2.0f * static_cast<float>(LAYERED_EDGE_RADIUS));
+                auto index = layered_parent_index(parent_rect, x + offset_x, z + offset_z);
+
+                out[layered_index(rect, x, z)] = parent[index];
+            }
+        }
+
+        return;
+    }
+
     if(layered_is_zoom(layer.op)) {
-        parent_rect = layered_zoom_parent(rect);
+        if(layer.op == layered_op::FUZZY_ZOOM) {
+            parent_rect = layered_zoom_parent(rect, 1);
+        }
+        else {
+            parent_rect = layered_zoom_parent(rect, 0);
+        }
     }
     else {
         parent_rect.x = rect.x - 1;
@@ -577,7 +737,18 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                 auto parent_z = layered_floor_div(z, 2);
                 auto index = layered_parent_index(parent_rect, parent_x, parent_z);
 
-                cell = parent[index];
+                if(layer.op == layered_op::ZOOM) {
+                    cell = parent[index];
+                }
+                else {
+                    auto row = static_cast<std::size_t>(parent_rect.w);
+                    auto v0 = parent[index];
+                    auto v1 = parent[index + 1];
+                    auto v2 = parent[index + row];
+                    auto v3 = parent[index + row + 1];
+                    cell = layered_majority(v0, v1, v2, v3, layered_hash(seed, layer.salt, x, z));
+                }
+
                 continue;
             }
 
@@ -586,7 +757,7 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
             if(layer.op == layered_op::ADD_ISLAND) {
                 auto hash = layered_hash(seed, layer.salt, x, z);
 
-                if(center == LAYERED_OCEAN && hash % 100 < 12) {
+                if(center == LAYERED_OCEAN && hash % 100 < LAYERED_ISLAND_PERCENT) {
                     cell = LAYERED_LAND;
                 }
                 else {
@@ -646,7 +817,7 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                     }
                 }
 
-                if(ocean_neighbours >= 5) {
+                if(ocean_neighbours == 8) {
                     cell = LAYERED_DEEP_OCEAN;
                 }
                 else {
@@ -730,7 +901,28 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                 }
             }
             else if(layer.op == layered_op::RIVER) {
-                cell = center & 0x01;
+                if(center == 0) {
+                    cell = 0;
+                    continue;
+                }
+
+                auto edge = false;
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        if(dx == 0 && dz == 0) {
+                            continue;
+                        }
+
+                        auto neighbour = parent[layered_parent_index(parent_rect, x + dx, z + dz)];
+
+                        if(neighbour != center) {
+                            edge = true;
+                        }
+                    }
+                }
+
+                cell = edge ? 1 : 0;
             }
             else if(layer.op == layered_op::RIVER_MIX) {
                 auto index = layered_parent_index(parent_rect, x, z);

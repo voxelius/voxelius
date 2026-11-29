@@ -133,6 +133,7 @@ struct Vox2State final {
     Vox2Settings settings;
     std::vector<BiomeShape> shapes;
     std::vector<Vox2SurfaceOverride> surface_overrides;
+    block_id_type fallback { BLOCK_ID_NULL };
     block_id_type bedrock { BLOCK_ID_NULL };
     std::once_flag seed_once;
 
@@ -483,6 +484,9 @@ static Vox2SurfaceMaterial resolve_surface(const Vox2State* state, const Vox2Sur
     result.filler = pick(result.filler, result.top);
     result.top = pick(result.top, result.base);
 
+    result.base = pick(result.base, state->fallback);
+    result.filler = pick(result.filler, result.base);
+    result.top = pick(result.top, result.filler);
     shore_surface = pick(shore_surface, result.top);
     shore_filler = pick(shore_filler, result.filler);
 
@@ -868,10 +872,17 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, cons
             }
         }
 
-        auto& column = columns[i];
-        column.surface_y = surface;
+        if(surface == Column::UNSET) {
+            surface = settings.sea_level - 1;
+        }
 
-        if(surface == Column::UNSET || surface < settings.sea_level) {
+        columns[i].surface_y = surface;
+    }
+
+    for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
+        auto& column = columns[i];
+
+        if(column.surface_y == Column::UNSET || column.surface_y < settings.sea_level) {
             column.liquid_y = settings.sea_level;
         }
         else {

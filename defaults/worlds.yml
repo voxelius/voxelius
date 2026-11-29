@@ -90,7 +90,8 @@ overworld:
   biome_source:
     type: layered
     seed_salt: 0
-    scale4: river_mix
+    scale4: biome_edge
+    scale1: voronoi
     biomes:
       ocean: builtin:vox2_ocean
       deep_ocean: builtin:vox2_deep_ocean
@@ -120,16 +121,16 @@ overworld:
       - {id: land_1024d, op: add_island, salt: 3, parent: remove_ocean}
       - {id: zoom_512, op: zoom, salt: 2002, parent: land_1024d}
       - {id: zoom_256, op: zoom, salt: 2003, parent: zoom_512}
-      - {id: deep_ocean, op: deep_ocean, salt: 4, parent: zoom_256}
-      - {id: biome, op: biome, salt: 200, parent: deep_ocean, table: seasonal}
-      - {id: zoom_64, op: zoom, salt: 1000, parent: biome}
-      - {id: zoom_32, op: zoom, salt: 1001, parent: zoom_64}
-      - {id: zoom_16, op: zoom, salt: 1000, parent: zoom_32}
-      - {id: zoom_8, op: zoom, salt: 1001, parent: zoom_16}
-      - {id: zoom_4, op: zoom, salt: 1002, parent: zoom_8}
+      - {id: biome, op: biome, salt: 200, parent: zoom_256, table: seasonal}
+      - {id: zoom_64, op: fuzzy_zoom, salt: 1000, parent: biome}
+      - {id: zoom_32, op: fuzzy_zoom, salt: 1001, parent: zoom_64}
+      - {id: zoom_16, op: fuzzy_zoom, salt: 1000, parent: zoom_32}
+      - {id: zoom_8, op: fuzzy_zoom, salt: 1001, parent: zoom_16}
+      - {id: zoom_4, op: fuzzy_zoom, salt: 1002, parent: zoom_8}
       - {id: smooth, op: smooth, salt: 1000, parent: zoom_4}
-      - {id: shore, op: shore, salt: 1000, parent: smooth}
-      - {id: river_init, op: river_init, salt: 100, parent: deep_ocean}
+      - {id: deep_ocean, op: deep_ocean, salt: 4, parent: smooth}
+      - {id: shore, op: shore, salt: 1000, parent: deep_ocean}
+      - {id: river_init, op: river_init, salt: 100, parent: zoom_256}
       - {id: river_zoom_64, op: zoom, salt: 1000, parent: river_init}
       - {id: river_zoom_32, op: zoom, salt: 1001, parent: river_zoom_64}
       - {id: river_zoom_16, op: zoom, salt: 1000, parent: river_zoom_32}
@@ -138,6 +139,8 @@ overworld:
       - {id: river, op: river, salt: 1, parent: river_zoom_4}
       - {id: river_smooth, op: smooth, salt: 1000, parent: river}
       - {id: river_mix, op: river_mix, salt: 100, parent: shore, parent2: river_smooth}
+      - {id: biome_edge, op: biome_edge, salt: 300, parent: river_mix}
+      - {id: voronoi, op: voronoi, salt: 100, parent: biome_edge}
 
 superflat:
   generator: superflat
