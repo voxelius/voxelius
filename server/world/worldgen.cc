@@ -10,6 +10,7 @@
 #include "shared/constant.hh"
 #include "shared/globals.hh"
 #include "shared/world/biome_map.hh"
+#include "shared/world/biome_registry.hh"
 #include "shared/world/biome_slice.hh"
 #include "shared/world/block_storage.hh"
 #include "shared/world/chunk.hh"
@@ -114,6 +115,7 @@ static cvar::status cmd_worldgen_probe(const cvar::Context&, std::span<const std
                 continue;
             }
 
+            world->commit_placements(blocks, cpos);
             blocks.flatten(std::span<block_id_type>(flat));
             block_hash = utils::crc64(std::span<const block_id_type>(flat), block_hash);
         }
@@ -231,8 +233,28 @@ static cvar::status cmd_worldgen_map(const cvar::Context&, std::span<const std::
     }
 
     auto hash = utils::crc64(std::span<const unsigned char>(reinterpret_cast<const unsigned char*>(header.data()), header.size()));
-    msg::log_info("worldgen_map world={} chunks={} size={} biomes={} crc={:016X} path={}", args[0], chunks, size, unique.size(), hash,
-        args[4]);
+    auto names = std::vector<std::string>();
+
+    for(auto biome : unique) {
+        if(auto name = biome_registry::name_of(biome)) {
+            names.push_back(std::string(name->full_string()));
+        }
+    }
+
+    std::sort(names.begin(), names.end());
+
+    auto name_list = std::string();
+
+    for(const auto& name : names) {
+        if(!name_list.empty()) {
+            name_list += ",";
+        }
+
+        name_list += name;
+    }
+
+    msg::log_info("worldgen_map world={} chunks={} size={} biomes={} crc={:016X} names={} path={}", args[0], chunks, size, unique.size(),
+        hash, name_list, args[4]);
 
     return cvar::status::OK;
 }
@@ -271,6 +293,8 @@ void WorldgenTask::process(void)
     // The height map is shared by every Y chunk of
     // a column, so the first one to generate warms it
     utils::heightmap_probe(world.get(), cpos_xz);
+
+    world->commit_placements(m_blocks, m_pos);
 
     m_biomes = std::move(biomes);
 }

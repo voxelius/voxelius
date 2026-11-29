@@ -65,8 +65,6 @@ static void update_checksum(void)
 
         hash_value(hash, def.temperature);
         hash_value(hash, def.humidity);
-        hash_value(hash, def.depth);
-        hash_value(hash, def.scale);
 
         hash_palette(hash, def.palette_base);
         hash_palette(hash, def.palette_land_filler);

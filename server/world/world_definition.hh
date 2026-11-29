@@ -19,6 +19,7 @@ struct ServerWorldDefinition final : WorldDefinition {
 
     std::vector<Identifier> weather_names;
 
+    bool decorations { true };
     bool is_default { false };
 };
 

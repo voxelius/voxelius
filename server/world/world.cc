@@ -18,6 +18,8 @@
 #include "server/world/generator_map.hh"
 #include "server/world/placement_scatter.hh"
 
+static const std::vector<FeatureInstance> s_empty_placements;
+
 static void generate_entropy(std::uint64_t seed, const ChunkPosXZ& pos, CachedEntropy& data)
 {
     std::mt19937_64 random;
@@ -189,15 +191,17 @@ std::shared_ptr<ServerWorld::ScatterEntry> ServerWorld::scatter_entry(const Chun
 
 void ServerWorld::commit_placements(BlockStorage& storage, const ChunkPos& cpos)
 {
-    thread_local std::vector<FeatureInstance> candidates;
+    if(m_server_definition->decorations) {
+        thread_local std::vector<FeatureInstance> candidates;
 
-    candidates.clear();
+        candidates.clear();
 
-    auto cpos_xz = ChunkPosXZ(cpos.x(), cpos.z());
-    auto& cached = collect_placements(cpos_xz);
-    candidates.insert(candidates.end(), cached.cbegin(), cached.cend());
+        auto cpos_xz = ChunkPosXZ(cpos.x(), cpos.z());
+        auto& cached = collect_placements(cpos_xz);
+        candidates.insert(candidates.end(), cached.cbegin(), cached.cend());
 
-    commit_placements(storage, cpos, candidates);
+        commit_placements(storage, cpos, candidates);
+    }
 }
 
 void ServerWorld::commit_placements(BlockStorage& storage, const ChunkPos& cpos, std::span<const FeatureInstance> instances)
@@ -212,6 +216,12 @@ void ServerWorld::commit_placements(BlockStorage& storage, const ChunkPos& cpos,
 void ServerWorld::init_generation(void)
 {
     m_placement_extent = 0;
+    m_placement_rules.clear();
+
+    if(!m_server_definition->decorations) {
+        m_entropy_seed = 0;
+        return;
+    }
 
     for(auto& def : biome_registry::all_definitions()) {
         for(auto& entry : def.scatter) {
@@ -230,7 +240,6 @@ void ServerWorld::init_generation(void)
         }
     }
 
-    m_placement_rules.clear();
     m_placement_rules.push_back(std::make_unique<PlacementScatter>());
 
     std::mt19937_64 seeder;
@@ -320,21 +329,25 @@ std::shared_ptr<ServerWorld::ScatterEntry> ServerWorld::find_scatter(const Chunk
 
 const std::vector<FeatureInstance>& ServerWorld::collect_placements(const ChunkPosXZ& pos)
 {
-    auto entry = scatter_entry(pos);
+    if(m_server_definition->decorations) {
+        auto entry = scatter_entry(pos);
 
-    std::call_once(entry->init_flag, [this, pos, entry] {
-        PlacementContext context {};
-        context.world = this;
-        context.position = ChunkPos(pos.x(), 0, pos.y());
-        context.storage = nullptr;
-        context.max_extent = m_placement_extent;
+        std::call_once(entry->init_flag, [this, pos, entry] {
+            PlacementContext context {};
+            context.world = this;
+            context.position = ChunkPos(pos.x(), 0, pos.y());
+            context.storage = nullptr;
+            context.max_extent = m_placement_extent;
 
-        for(auto& rule : m_placement_rules) {
-            rule->collect(context.position, context, entry->data);
-        }
-    });
+            for(auto& rule : m_placement_rules) {
+                rule->collect(context.position, context, entry->data);
+            }
+        });
 
-    return entry->data;
+        return entry->data;
+    }
+
+    return s_empty_placements;
 }
 
 void ServerWorld::schedule(const ChunkPos& cpos, const LocalPos& lpos, std::uint64_t deadline, block_tick_source source)

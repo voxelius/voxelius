@@ -12,9 +12,10 @@
 constexpr static std::int32_t LAYERED_OCEAN = -1;
 constexpr static std::int32_t LAYERED_DEEP_OCEAN = -2;
 constexpr static std::int32_t LAYERED_RIVER = -3;
+constexpr static std::int32_t LAYERED_BEACH = -4;
 constexpr static std::int32_t LAYERED_LAND = 0;
 constexpr static int LAYERED_CONTINENT_SCALE = 2048;
-constexpr static std::size_t LAYERED_SYMBOL_COUNT = 3;
+constexpr static std::size_t LAYERED_SYMBOL_COUNT = 4;
 
 enum class layered_op : std::uint8_t {
     CONTINENT,
@@ -25,6 +26,7 @@ enum class layered_op : std::uint8_t {
     DEEP_OCEAN,
     BIOME,
     SMOOTH,
+    SHORE,
     RIVER_INIT,
     RIVER,
     RIVER_MIX,
@@ -34,6 +36,7 @@ enum class layered_symbol : std::size_t {
     OCEAN,
     DEEP_OCEAN,
     RIVER,
+    BEACH,
 };
 
 struct LayeredTable final {
@@ -107,6 +110,10 @@ static std::optional<layered_op> layered_op_from_name(std::string_view name)
         return layered_op::SMOOTH;
     }
 
+    if(name == "shore") {
+        return layered_op::SHORE;
+    }
+
     if(name == "river_init") {
         return layered_op::RIVER_INIT;
     }
@@ -134,6 +141,10 @@ static std::optional<layered_symbol> layered_symbol_from_name(std::string_view n
 
     if(name == "river") {
         return layered_symbol::RIVER;
+    }
+
+    if(name == "beach") {
+        return layered_symbol::BEACH;
     }
 
     return std::nullopt;
@@ -207,7 +218,7 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
             continue;
         }
 
-        msg::log_error("{}: biome_source needs the ocean, deep_ocean and river symbols; the world is skipped", where);
+        msg::log_error("{}: biome_source needs the ocean, deep_ocean, river and beach symbols; the world is skipped", where);
         return false;
     }
 
@@ -498,6 +509,10 @@ static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t va
         return stack.symbols[static_cast<std::size_t>(layered_symbol::RIVER)];
     }
 
+    if(value == LAYERED_BEACH) {
+        return stack.symbols[static_cast<std::size_t>(layered_symbol::BEACH)];
+    }
+
     if(value >= 0) {
         return static_cast<biome_id_type>(value);
     }
@@ -679,6 +694,30 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                 }
 
                 cell = best;
+            }
+            else if(layer.op == layered_op::SHORE) {
+                if(center < LAYERED_LAND) {
+                    cell = center;
+                    continue;
+                }
+
+                auto coast = false;
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        if(dx == 0 && dz == 0) {
+                            continue;
+                        }
+
+                        auto neighbour = parent[layered_parent_index(parent_rect, x + dx, z + dz)];
+
+                        if(neighbour < LAYERED_LAND) {
+                            coast = true;
+                        }
+                    }
+                }
+
+                cell = coast ? LAYERED_BEACH : center;
             }
             else if(layer.op == layered_op::RIVER_INIT) {
                 auto chunk_seed = layered_chunk_seed(seed ^ layer.salt, x, z);

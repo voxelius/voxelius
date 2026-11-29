@@ -36,8 +36,6 @@ struct BiomeDefinition final {
 
     float temperature { 15.0f };
     float humidity { 0.5f };
-    float depth { 0.1f };
-    float scale { 0.2f };
 
     BiomePaletteEntry palette_base;
     BiomePaletteEntry palette_land_filler;

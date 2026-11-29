@@ -225,22 +225,6 @@ static bool parse_definition(lua_State* L, int def_idx, BiomeDefinition& def, Mo
 
     def.humidity = static_cast<float>(humidity.value()) / 100.0f;
 
-    auto depth = utils::opt_number(L, def_idx, "depth", def.depth);
-    auto scale = utils::opt_number(L, def_idx, "scale", def.scale);
-    auto finite = depth.has_value() && scale.has_value();
-
-    if(finite) {
-        finite = std::isfinite(depth.value()) && std::isfinite(scale.value());
-    }
-
-    if(!finite) {
-        lua_pushstring(L, "depth and scale must be finite numbers");
-        return false;
-    }
-
-    def.depth = static_cast<float>(std::clamp(depth.value(), -4.0, 4.0));
-    def.scale = static_cast<float>(std::clamp(scale.value(), 0.0, 4.0));
-
     lua_getfield(L, def_idx, "palette");
 
     if(!lua_isnil(L, -1)) {

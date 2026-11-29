@@ -408,6 +408,7 @@ std::shared_ptr<ServerWorldDefinition> world_parser::parse_world(std::string_vie
     result->generator_name = std::string(generator_name.value());
 
     result->is_default = parse_bool(object, where, "default", false);
+    result->decorations = parse_bool(object, where, "decorations", true);
 
     if(auto min_y = parse_integer(object, where, "min_y")) {
         result->min_y = static_cast<BlockPos::value_type>(min_y.value());

@@ -30,22 +30,28 @@ overworld:
     density_factor: 1.0
     density_offset: -0.46875
     noise_amplitude: 1.0
-    ocean_level: -0.18
-    deep_ocean_level: -0.45
-    river_width: 0.03
-    ocean_depth: -1.0
-    deep_ocean_depth: -1.8
-    ocean_scale: 0.1
-    river_depth: -0.5
-    river_scale: 0.0
-    beach_depth: 0.0
-    beach_scale: 0.025
     ridge_mountain: 0.55
     ridge_hills: 0.35
     mountain_depth: 1.0
     mountain_scale: 0.5
     hills_depth: 0.45
     hills_scale: 0.3
+    biome_shapes:
+      "*": {depth: 0.1, scale: 0.2}
+      builtin:vox2_plains: {depth: 0.125, scale: 0.05}
+      builtin:vox2_desert: {depth: 0.125, scale: 0.05}
+      builtin:vox2_savanna: {depth: 0.125, scale: 0.05}
+      builtin:vox2_tundra: {depth: 0.125, scale: 0.05}
+      builtin:vox2_forest: {depth: 0.1, scale: 0.2}
+      builtin:vox2_rainforest: {depth: 0.1, scale: 0.2}
+      builtin:vox2_seasonal_forest: {depth: 0.1, scale: 0.2}
+      builtin:vox2_shrubland: {depth: 0.1, scale: 0.2}
+      builtin:vox2_taiga: {depth: 0.2, scale: 0.2}
+      builtin:vox2_marsh: {depth: -0.2, scale: 0.1}
+      builtin:vox2_ocean: {depth: -1.0, scale: 0.1}
+      builtin:vox2_deep_ocean: {depth: -1.8, scale: 0.1}
+      builtin:vox2_river: {depth: -0.5, scale: 0.0}
+      builtin:vox2_beach: {depth: 0.0, scale: 0.025}
 
   weather:
     - builtin:clear
@@ -75,9 +81,10 @@ overworld:
     seed_salt: 0
     scale4: river_mix
     biomes:
-      ocean: builtin:vox2_plains
-      deep_ocean: builtin:vox2_plains
-      river: builtin:vox2_marsh
+      ocean: builtin:vox2_ocean
+      deep_ocean: builtin:vox2_deep_ocean
+      river: builtin:vox2_river
+      beach: builtin:vox2_beach
     tables:
       seasonal:
         - builtin:vox2_plains
@@ -110,6 +117,7 @@ overworld:
       - {id: zoom_8, op: zoom, salt: 1001, parent: zoom_16}
       - {id: zoom_4, op: zoom, salt: 1002, parent: zoom_8}
       - {id: smooth, op: smooth, salt: 1000, parent: zoom_4}
+      - {id: shore, op: shore, salt: 1000, parent: smooth}
       - {id: river_init, op: river_init, salt: 100, parent: deep_ocean}
       - {id: river_zoom_64, op: zoom, salt: 1000, parent: river_init}
       - {id: river_zoom_32, op: zoom, salt: 1001, parent: river_zoom_64}
@@ -118,11 +126,12 @@ overworld:
       - {id: river_zoom_4, op: zoom, salt: 1002, parent: river_zoom_8}
       - {id: river, op: river, salt: 1, parent: river_zoom_4}
       - {id: river_smooth, op: smooth, salt: 1000, parent: river}
-      - {id: river_mix, op: river_mix, salt: 100, parent: smooth, parent2: river_smooth}
+      - {id: river_mix, op: river_mix, salt: 100, parent: shore, parent2: river_smooth}
 
 superflat:
   generator: superflat
   spawn: [0, 1, 0]
+  decorations: false
   weather:
     - builtin:clear
     - builtin:overcast

@@ -31,7 +31,6 @@ constexpr static int BEDROCK_DEPTH = 4;
 constexpr static float PERLIN_OUTPUT_BOUND = 0.9f;
 constexpr static float OCTAVE_WEIGHT_SUM = 65535.0f;
 
-constexpr static BlockPos::value_type BEACH_RADIUS = 4;
 constexpr static BlockPos::value_type MAX_WORLD_HEIGHT = 4096; // Keeps a column of 25 x 513 floats under 64 KiB
 
 constexpr static float MIN_BIOME_DEPTH = -1.8f;
@@ -60,13 +59,14 @@ static_assert(constant::CHUNK_SIZE % CELL_SIZE == 0);
 static_assert(OCTAVE_WEIGHT_SUM == static_cast<float>((1 << MAX_OCTAVES) - 1));
 static_assert(BIOME_CELL_BORDER >= RELIEF_RADIUS);
 
+struct BiomeShape final {
+    float depth { 0.1f };
+    float scale { 0.2f };
+};
+
 struct Vox2TerrainSample final {
     float ridge { 0.0f };
     float temperature { 0.5f };
-    bool ocean { false };
-    bool deep_ocean { false };
-    bool river { false };
-    bool beach { false };
 };
 
 struct Vox2Settings final {
@@ -79,16 +79,6 @@ struct Vox2Settings final {
     float density_factor { 1.0f };
     float density_offset { -0.46875f };
     float noise_amplitude { 1.0f };
-    float ocean_level { -0.18f };
-    float deep_ocean_level { -0.45f };
-    float river_width { 0.03f };
-    float ocean_depth { -1.0f };
-    float deep_ocean_depth { -1.8f };
-    float ocean_scale { 0.1f };
-    float river_depth { -0.5f };
-    float river_scale { 0.0f };
-    float beach_depth { 0.0f };
-    float beach_scale { 0.025f };
     float ridge_mountain { 0.55f };
     float ridge_hills { 0.35f };
     float mountain_depth { 1.0f };
@@ -111,12 +101,11 @@ struct Vox2CellTerm final {
 
 struct Vox2State final {
     Vox2Settings settings;
+    std::vector<BiomeShape> shapes;
     block_id_type bedrock { BLOCK_ID_NULL };
     std::once_flag seed_once;
 
-    std::unique_ptr<NoiseCache2D_4x4> continent;
     std::unique_ptr<NoiseCache2D_4x4> ridge;
-    std::unique_ptr<NoiseCache2D_4x4> river;
     std::unique_ptr<NoiseCache2D_4x4> temperature;
 
     std::array<fnl_state, MAX_OCTAVES> lower;
@@ -223,8 +212,17 @@ static block_id_type pick(block_id_type value, block_id_type fallback)
     return value;
 }
 
+static BiomeShape shape_at(const Vox2State* state, biome_id_type biome)
+{
+    if(biome < state->shapes.size()) {
+        return state->shapes[biome];
+    }
+
+    return {};
+}
+
 static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2TerrainSample& sample, BlockPos::value_type surface_y,
-    const Vox2Settings& settings)
+    const Vox2Settings& settings, const BiomeShape& shape)
 {
     Vox2SurfaceMaterial result {};
     auto definition = biome_registry::find_definition(biome);
@@ -247,25 +245,7 @@ static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2Terrai
     shore_surface = pick(shore_surface, result.top);
     shore_filler = pick(shore_filler, result.filler);
 
-    if(sample.ocean) {
-        if(sample.deep_ocean) {
-            result.top = result.base;
-        }
-        else {
-            result.top = shore_surface;
-        }
-
-        result.filler = shore_filler;
-    }
-    else if(sample.river) {
-        result.top = shore_filler;
-        result.filler = shore_filler;
-    }
-    else if(sample.beach) {
-        result.top = shore_surface;
-        result.filler = shore_filler;
-    }
-    else if(sample.ridge >= settings.ridge_mountain) {
+    if(shape.depth > 0.0f && sample.ridge >= settings.ridge_mountain) {
         result.top = result.base;
         result.filler = result.base;
     }
@@ -304,18 +284,12 @@ static void seed_state(Vox2State* state, std::uint64_t seed)
     std::call_once(state->seed_once, [state, seed] {
         std::mt19937_64 seeder(seed ^ SALT_BIOMES);
 
-        auto continent = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0034f, 4);
-        [[maybe_unused]] auto erosion = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0027f, 3);
-        [[maybe_unused]] auto region = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0012f, 2);
         auto ridge = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2, FNL_FRACTAL_RIDGED, 0.0046f, 4);
-        auto river = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.0013f, 3);
         auto temperature = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.00042f, 3);
 
         state->bedrock = block_registry::find(Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "bedrock"));
 
-        state->continent = std::make_unique<NoiseCache2D_4x4>(continent);
         state->ridge = std::make_unique<NoiseCache2D_4x4>(ridge);
-        state->river = std::make_unique<NoiseCache2D_4x4>(river);
         state->temperature = std::make_unique<NoiseCache2D_4x4>(temperature);
 
         auto density_seed = seed ^ SALT_DENSITY;
@@ -328,33 +302,12 @@ static void seed_state(Vox2State* state, std::uint64_t seed)
 
 static Vox2TerrainSample sample_terrain(Vox2State* state, BlockPos::value_type block_x, BlockPos::value_type block_z)
 {
-    auto& settings = state->settings;
     auto pos = BlockPosXZ(block_x, block_z);
 
     Vox2TerrainSample result {};
-    auto continent = state->continent->get_slow(pos);
 
     result.ridge = std::clamp(state->ridge->get_slow(pos), 0.0f, 1.0f);
     result.temperature = utils::normalize_01(state->temperature->get_slow(pos));
-    result.ocean = continent < settings.ocean_level;
-    result.deep_ocean = continent < settings.deep_ocean_level;
-
-    if(!result.ocean) {
-        auto river = std::abs(state->river->get_slow(pos));
-        result.river = river < settings.river_width;
-    }
-
-    if(!result.ocean && !result.river) {
-        auto west_ocean = state->continent->get_slow(BlockPosXZ(block_x - BEACH_RADIUS, block_z)) < settings.ocean_level;
-        auto east_ocean = state->continent->get_slow(BlockPosXZ(block_x + BEACH_RADIUS, block_z)) < settings.ocean_level;
-        auto north_ocean = state->continent->get_slow(BlockPosXZ(block_x, block_z - BEACH_RADIUS)) < settings.ocean_level;
-        auto south_ocean = state->continent->get_slow(BlockPosXZ(block_x, block_z + BEACH_RADIUS)) < settings.ocean_level;
-
-        auto horizontal = west_ocean || east_ocean;
-        auto vertical = north_ocean || south_ocean;
-
-        result.beach = horizontal || vertical;
-    }
 
     return result;
 }
@@ -468,30 +421,11 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, cons
         for(auto cell_x = 0; cell_x < GRID_SIZE; cell_x += 1) {
             auto center_biome = cell_at(chunk, cell_x, cell_z);
             auto center_sample = sample_cells(state, chunk_x * CELL_SIZE + cell_x, chunk_z * CELL_SIZE + cell_z);
-            auto center_definition = biome_registry::find_definition(center_biome);
-            auto center_depth = 0.1f;
-            auto center_scale = 0.2f;
+            auto center_shape = shape_at(state, center_biome);
+            auto center_depth = std::max(center_shape.depth, MIN_BIOME_DEPTH);
+            auto center_scale = center_shape.scale;
 
-            if(center_definition) {
-                center_depth = std::max(center_definition->depth, MIN_BIOME_DEPTH);
-                center_scale = center_definition->scale;
-            }
-
-            if(center_sample.ocean) {
-                if(center_sample.deep_ocean) {
-                    center_depth = settings.deep_ocean_depth;
-                }
-                else {
-                    center_depth = settings.ocean_depth;
-                }
-            }
-            else if(center_sample.river) {
-                center_depth = settings.river_depth;
-            }
-            else if(center_sample.beach) {
-                center_depth = settings.beach_depth;
-            }
-            else {
+            if(center_shape.depth > 0.0f) {
                 apply_relief(settings, center_sample, center_depth, center_scale);
             }
 
@@ -503,34 +437,11 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, cons
                 for(auto dx = -RELIEF_RADIUS; dx <= RELIEF_RADIUS; dx += 1) {
                     auto sample = sample_cells(state, chunk_x * CELL_SIZE + cell_x + dx, chunk_z * CELL_SIZE + cell_z + dz);
                     auto biome = cell_at(chunk, cell_x + dx, cell_z + dz);
-                    auto definition = biome_registry::find_definition(biome);
-                    auto depth = 0.1f;
-                    auto scale = 0.2f;
+                    auto shape = shape_at(state, biome);
+                    auto depth = std::max(shape.depth, MIN_BIOME_DEPTH);
+                    auto scale = shape.scale;
 
-                    if(definition) {
-                        depth = std::max(definition->depth, MIN_BIOME_DEPTH);
-                        scale = definition->scale;
-                    }
-
-                    if(sample.ocean) {
-                        if(sample.deep_ocean) {
-                            depth = settings.deep_ocean_depth;
-                        }
-                        else {
-                            depth = settings.ocean_depth;
-                        }
-
-                        scale = settings.ocean_scale;
-                    }
-                    else if(sample.river) {
-                        depth = settings.river_depth;
-                        scale = settings.river_scale;
-                    }
-                    else if(sample.beach) {
-                        depth = settings.beach_depth;
-                        scale = settings.beach_scale;
-                    }
-                    else {
+                    if(shape.depth > 0.0f) {
                         apply_relief(settings, sample, depth, scale);
                     }
 
@@ -636,6 +547,84 @@ static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, cons
     return columns;
 }
 
+static void parse_biome_shape(ryml::ConstNodeRef node, BiomeShape& shape, std::string_view where)
+{
+    if(auto depth = utils::parse_arithmetic<float>(node, "depth")) {
+        if(std::isfinite(depth.value())) {
+            shape.depth = std::clamp(depth.value(), -4.0f, 4.0f);
+        }
+        else {
+            msg::log_warning("{}: depth is not finite; the default is used", where);
+        }
+    }
+
+    if(auto scale = utils::parse_arithmetic<float>(node, "scale")) {
+        if(std::isfinite(scale.value())) {
+            shape.scale = std::clamp(scale.value(), 0.0f, 4.0f);
+        }
+        else {
+            msg::log_warning("{}: scale is not finite; the default is used", where);
+        }
+    }
+}
+
+static void parse_biome_shapes(ryml::ConstNodeRef settings, std::vector<BiomeShape>& shapes, std::string_view where)
+{
+    auto node = utils::find_child(settings, "biome_shapes");
+
+    if(node.invalid()) {
+        return;
+    }
+
+    if(!node.is_map()) {
+        msg::log_warning("{}: biome_shapes must be a mapping; the defaults are used", where);
+        return;
+    }
+
+    auto shapes_where = std::format("{}.biome_shapes", where);
+    auto default_shape = BiomeShape {};
+
+    for(auto child : node.children()) {
+        auto key = child.key();
+        auto name = std::string_view(key.str, key.len);
+
+        if(name != "*") {
+            continue;
+        }
+
+        parse_biome_shape(child, default_shape, std::format("{}.*", shapes_where));
+
+        for(auto& shape : shapes) {
+            shape = default_shape;
+        }
+    }
+
+    for(auto child : node.children()) {
+        auto key = child.key();
+        auto name = std::string_view(key.str, key.len);
+
+        if(name == "*") {
+            continue;
+        }
+
+        auto identifier = Identifier::from_string(name);
+        auto biome = biome_registry::find(identifier);
+
+        if(biome == BIOME_ID_NULL) {
+            msg::log_warning("{}: unknown biome {}; the shape is ignored", shapes_where, name);
+            continue;
+        }
+
+        if(biome >= shapes.size()) {
+            continue;
+        }
+
+        auto shape = shapes[biome];
+        parse_biome_shape(child, shape, std::format("{}: {}", shapes_where, name));
+        shapes[biome] = shape;
+    }
+}
+
 template<>
 std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition,
     std::string_view where)
@@ -650,16 +639,6 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
     values.density_factor = parse_float_or(settings, "density_factor", values.density_factor, where);
     values.density_offset = parse_float_or(settings, "density_offset", values.density_offset, where);
     values.noise_amplitude = parse_float_or(settings, "noise_amplitude", values.noise_amplitude, where);
-    values.ocean_level = parse_float_or(settings, "ocean_level", values.ocean_level, where);
-    values.deep_ocean_level = parse_float_or(settings, "deep_ocean_level", values.deep_ocean_level, where);
-    values.river_width = parse_float_or(settings, "river_width", values.river_width, where);
-    values.ocean_depth = parse_float_or(settings, "ocean_depth", values.ocean_depth, where);
-    values.deep_ocean_depth = parse_float_or(settings, "deep_ocean_depth", values.deep_ocean_depth, where);
-    values.ocean_scale = parse_float_or(settings, "ocean_scale", values.ocean_scale, where);
-    values.river_depth = parse_float_or(settings, "river_depth", values.river_depth, where);
-    values.river_scale = parse_float_or(settings, "river_scale", values.river_scale, where);
-    values.beach_depth = parse_float_or(settings, "beach_depth", values.beach_depth, where);
-    values.beach_scale = parse_float_or(settings, "beach_scale", values.beach_scale, where);
     values.ridge_mountain = parse_float_or(settings, "ridge_mountain", values.ridge_mountain, where);
     values.ridge_hills = parse_float_or(settings, "ridge_hills", values.ridge_hills, where);
     values.mountain_depth = parse_float_or(settings, "mountain_depth", values.mountain_depth, where);
@@ -717,22 +696,13 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
         values.snow_temperature = defaults.snow_temperature;
     }
 
-    if(values.ocean_level < -1.0f || values.ocean_level > 0.0f || values.deep_ocean_level > values.ocean_level) {
-        msg::log_warning("{}: ocean_level/deep_ocean_level are invalid; the defaults are used", where);
-        values.ocean_level = defaults.ocean_level;
-        values.deep_ocean_level = defaults.deep_ocean_level;
-    }
-
-    if(!std::isfinite(values.river_width) || values.river_width <= 0.0f) {
-        msg::log_warning("{}: river_width is invalid; the default is used", where);
-        values.river_width = defaults.river_width;
-    }
-
     values.min_y = definition.min_y;
     values.max_y = definition.max_y;
 
     auto state = std::make_shared<Vox2State>();
     state->settings = values;
+    state->shapes.assign(biome_registry::all_definitions().size(), BiomeShape {});
+    parse_biome_shapes(settings, state->shapes, where);
 
     return state;
 }
@@ -785,7 +755,7 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
 
         surfaces[i] = surface;
         bedrock_depths[i] = bedrock_depth(world->seed, bpos.x(), bpos.y());
-        materials[i] = resolve_surface(biomes[i], sample, surface, settings);
+        materials[i] = resolve_surface(biomes[i], sample, surface, settings, shape_at(state, biomes[i]));
     }
 
     for(std::size_t i = 0; i < constant::CHUNK_VOLUME; ++i) {
@@ -824,8 +794,6 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
         blocks.set(i, material_id);
     }
 
-    world->commit_placements(blocks, pos);
-
     return true;
 }
 
@@ -840,7 +808,7 @@ block_id_type Generator<Vox2Generator>::surface_block(ServerWorld* world, const 
 
     auto biome = world->biome_at(pos);
     auto sample = sample_terrain(state, pos.x(), pos.y());
-    auto material = resolve_surface(biome, sample, column.surface_y, state->settings);
+    auto material = resolve_surface(biome, sample, column.surface_y, state->settings, shape_at(state, biome));
 
     return material.top;
 }
