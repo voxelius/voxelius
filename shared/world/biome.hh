@@ -43,7 +43,6 @@ struct BiomeDefinition final {
     BiomePaletteEntry palette_fluid;
     BiomePaletteEntry palette_shore_surface;
     BiomePaletteEntry palette_shore_filler;
-    BiomePaletteEntry palette_snow_surface;
 
     std::vector<BiomeScatterEntry> scatter;
 

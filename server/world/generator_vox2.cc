@@ -81,8 +81,6 @@ struct Vox2Settings final {
     BlockPos::value_type max_y { 127 };
     BlockPos::value_type sea_level { 0 };
     BlockPos::value_type surface_depth { 4 };
-    BlockPos::value_type snow_line { 48 };
-    float snow_temperature { 0.2f };
     float density_factor { 1.0f };
     float density_offset { -0.46875f };
     float noise_amplitude { 1.0f };
@@ -493,16 +491,6 @@ static Vox2SurfaceMaterial resolve_surface(const Vox2State* state, const Vox2Sur
     if(shape.depth > 0.0f && sample.ridge >= settings.ridge_mountain) {
         result.top = result.base;
         result.filler = result.base;
-    }
-
-    if(surface_y != Column::UNSET && (surface_y >= settings.snow_line || sample.temperature < settings.snow_temperature)) {
-        auto snow = BLOCK_ID_NULL;
-
-        if(definition) {
-            snow = definition->palette_snow_surface.cached;
-        }
-
-        result.top = pick(snow, result.top);
     }
 
     if(surface_y != Column::UNSET && surface_y < settings.sea_level) {
@@ -981,8 +969,6 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
 
     values.sea_level = parse_integer_or(settings, "sea_level", values.sea_level, where);
     values.surface_depth = parse_integer_or(settings, "surface_depth", values.surface_depth, where);
-    values.snow_line = parse_integer_or(settings, "snow_line", values.snow_line, where);
-    values.snow_temperature = parse_float_or(settings, "snow_temperature", values.snow_temperature, where);
     values.density_factor = parse_float_or(settings, "density_factor", values.density_factor, where);
     values.density_offset = parse_float_or(settings, "density_offset", values.density_offset, where);
     values.noise_amplitude = parse_float_or(settings, "noise_amplitude", values.noise_amplitude, where);
@@ -1018,11 +1004,6 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
         values.surface_depth = defaults.surface_depth;
     }
 
-    if(values.snow_line < definition.min_y || values.snow_line > definition.max_y) {
-        msg::log_warning("{}: snow_line is outside the world height; it is clamped", where);
-        values.snow_line = std::clamp(values.snow_line, definition.min_y, definition.max_y);
-    }
-
     if(!std::isfinite(values.density_factor) || values.density_factor <= 0.0f) {
         msg::log_warning("{}: density_factor is invalid; the default is used", where);
         values.density_factor = defaults.density_factor;
@@ -1036,11 +1017,6 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
     if(!std::isfinite(values.noise_amplitude) || values.noise_amplitude <= 0.0f || values.noise_amplitude > 16.0f) {
         msg::log_warning("{}: noise_amplitude is invalid; the default is used", where);
         values.noise_amplitude = defaults.noise_amplitude;
-    }
-
-    if(!std::isfinite(values.snow_temperature)) {
-        msg::log_warning("{}: snow_temperature is invalid; the default is used", where);
-        values.snow_temperature = defaults.snow_temperature;
     }
 
     values.min_y = definition.min_y;

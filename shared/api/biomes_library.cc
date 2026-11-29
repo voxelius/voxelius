@@ -182,7 +182,6 @@ static bool parse_palette(lua_State* L, int palette_idx, BiomeDefinition& def, M
         std::make_pair("fluid", &def.palette_fluid),
         std::make_pair("shore_surface", &def.palette_shore_surface),
         std::make_pair("shore_filler", &def.palette_shore_filler),
-        std::make_pair("snow_surface", &def.palette_snow_surface),
     };
 
     for(const auto& [field_name, field_ptr] : palette_fields) {
