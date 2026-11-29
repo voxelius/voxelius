@@ -31,7 +31,7 @@
 #include "server/system/collector.hh"
 #include "server/universe.hh"
 #include "server/world/biome_source_constant.hh"
-#include "server/world/biome_source_nearest.hh"
+#include "server/world/biome_source_layered.hh"
 #include "server/world/chunk_loader.hh"
 #include "server/world/chunk_unloader.hh"
 #include "server/world/generator_superflat.hh"
@@ -106,7 +106,7 @@ static void wrapped_main(int argc, char** argv)
     api_server::register_libraries();
 
     ConstantBiomeSource::register_source();
-    NearestBiomeSource::register_source();
+    LayeredBiomeSource::register_source();
 
     Vox2Generator::register_generator();
     SuperflatGenerator::register_generator();

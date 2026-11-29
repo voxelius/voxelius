@@ -1,0 +1,790 @@
+#include "server/pch.hh"
+
+#include "server/world/biome_source_layered.hh"
+
+#include "core/utils/yaml.hh"
+
+#include "shared/world/biome_registry.hh"
+
+#include "server/world/biome_source_map.hh"
+#include "server/world/world.hh"
+
+constexpr static std::int32_t LAYERED_OCEAN = -1;
+constexpr static std::int32_t LAYERED_DEEP_OCEAN = -2;
+constexpr static std::int32_t LAYERED_RIVER = -3;
+constexpr static std::int32_t LAYERED_LAND = 0;
+constexpr static int LAYERED_CONTINENT_SCALE = 2048;
+constexpr static std::size_t LAYERED_SYMBOL_COUNT = 3;
+
+enum class layered_op : std::uint8_t {
+    CONTINENT,
+    FUZZY_ZOOM,
+    ADD_ISLAND,
+    ZOOM,
+    REMOVE_OCEAN,
+    DEEP_OCEAN,
+    BIOME,
+    SMOOTH,
+    RIVER_INIT,
+    RIVER,
+    RIVER_MIX,
+};
+
+enum class layered_symbol : std::size_t {
+    OCEAN,
+    DEEP_OCEAN,
+    RIVER,
+};
+
+struct LayeredTable final {
+    std::string id;
+    std::vector<biome_id_type> values;
+};
+
+struct LayeredDef final {
+    std::string id;
+    layered_op op { layered_op::CONTINENT };
+    std::uint64_t salt { 0 };
+    int parent { -1 };
+    int parent2 { -1 };
+    int table { -1 };
+    int scale { 0 };
+};
+
+struct LayeredStack final {
+    std::vector<LayeredDef> layers;
+    std::vector<LayeredTable> tables;
+    std::array<biome_id_type, LAYERED_SYMBOL_COUNT> symbols {};
+    int scale4 { -1 };
+    int scale1 { -1 };
+};
+
+struct LayeredRect final {
+    int x { 0 };
+    int z { 0 };
+    int w { 0 };
+    int h { 0 };
+};
+
+struct LayeredSourceState final {
+    LayeredStack stack;
+    std::uint64_t seed_salt { 0 };
+    std::uint64_t seed { 0 };
+    std::once_flag seed_once;
+};
+
+static std::optional<layered_op> layered_op_from_name(std::string_view name)
+{
+    if(name == "continent") {
+        return layered_op::CONTINENT;
+    }
+
+    if(name == "fuzzy_zoom") {
+        return layered_op::FUZZY_ZOOM;
+    }
+
+    if(name == "add_island") {
+        return layered_op::ADD_ISLAND;
+    }
+
+    if(name == "zoom") {
+        return layered_op::ZOOM;
+    }
+
+    if(name == "remove_ocean") {
+        return layered_op::REMOVE_OCEAN;
+    }
+
+    if(name == "deep_ocean") {
+        return layered_op::DEEP_OCEAN;
+    }
+
+    if(name == "biome") {
+        return layered_op::BIOME;
+    }
+
+    if(name == "smooth") {
+        return layered_op::SMOOTH;
+    }
+
+    if(name == "river_init") {
+        return layered_op::RIVER_INIT;
+    }
+
+    if(name == "river") {
+        return layered_op::RIVER;
+    }
+
+    if(name == "river_mix") {
+        return layered_op::RIVER_MIX;
+    }
+
+    return std::nullopt;
+}
+
+static std::optional<layered_symbol> layered_symbol_from_name(std::string_view name)
+{
+    if(name == "ocean") {
+        return layered_symbol::OCEAN;
+    }
+
+    if(name == "deep_ocean") {
+        return layered_symbol::DEEP_OCEAN;
+    }
+
+    if(name == "river") {
+        return layered_symbol::RIVER;
+    }
+
+    return std::nullopt;
+}
+
+static int layered_find_layer(const LayeredStack& stack, std::string_view id)
+{
+    for(std::size_t i = 0; i < stack.layers.size(); ++i) {
+        if(stack.layers[i].id == id) {
+            return static_cast<int>(i);
+        }
+    }
+
+    return -1;
+}
+
+static int layered_find_table(const LayeredStack& stack, std::string_view id)
+{
+    for(std::size_t i = 0; i < stack.tables.size(); ++i) {
+        if(stack.tables[i].id == id) {
+            return static_cast<int>(i);
+        }
+    }
+
+    return -1;
+}
+
+static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack, std::uint64_t& seed_salt, std::string_view where)
+{
+    if(auto seed_salt_value = utils::parse_integer<long long>(settings, "seed_salt")) {
+        seed_salt = static_cast<std::uint64_t>(seed_salt_value.value());
+    }
+
+    auto biomes = utils::find_child(settings, "biomes");
+
+    if(biomes.invalid() || !biomes.is_map()) {
+        msg::log_error("{}: biome_source needs a biomes mapping; the world is skipped", where);
+        return false;
+    }
+
+    for(auto child : biomes.children()) {
+        auto key = child.key();
+        auto name = std::string_view(key.str, key.len);
+        auto symbol = layered_symbol_from_name(name);
+
+        if(!symbol.has_value()) {
+            continue;
+        }
+
+        auto text = utils::parse_string(child);
+
+        if(!text.has_value()) {
+            msg::log_error("{}: biome source symbol {} must be a string; the world is skipped", where, name);
+            return false;
+        }
+
+        auto identifier = Identifier::from_string(text.value());
+        auto biome = biome_registry::find(identifier);
+
+        if(biome == BIOME_ID_NULL) {
+            msg::log_error("{}: unknown biome {} for symbol {}; the world is skipped", where, text.value(), name);
+            return false;
+        }
+
+        auto index = static_cast<std::size_t>(symbol.value());
+        stack.symbols[index] = biome;
+    }
+
+    for(std::size_t i = 0; i < LAYERED_SYMBOL_COUNT; ++i) {
+        if(stack.symbols[i] != BIOME_ID_NULL) {
+            continue;
+        }
+
+        msg::log_error("{}: biome_source needs the ocean, deep_ocean and river symbols; the world is skipped", where);
+        return false;
+    }
+
+    auto tables = utils::find_child(settings, "tables");
+
+    if(tables.invalid() || !tables.is_map()) {
+        msg::log_error("{}: biome_source needs a tables mapping; the world is skipped", where);
+        return false;
+    }
+
+    for(auto child : tables.children()) {
+        auto key = child.key();
+        LayeredTable table;
+        table.id = std::string(key.str, key.len);
+
+        if(!child.is_seq()) {
+            msg::log_error("{}: biome source table {} must be a sequence; the world is skipped", where, table.id);
+            return false;
+        }
+
+        for(auto item : child.children()) {
+            auto text = utils::parse_string(item);
+
+            if(!text.has_value()) {
+                msg::log_error("{}: biome source table {} contains a non-string; the world is skipped", where, table.id);
+                return false;
+            }
+
+            auto identifier = Identifier::from_string(text.value());
+            auto biome = biome_registry::find(identifier);
+
+            if(biome == BIOME_ID_NULL) {
+                msg::log_error("{}: unknown biome {} in table {}; the world is skipped", where, text.value(), table.id);
+                return false;
+            }
+
+            table.values.push_back(biome);
+        }
+
+        if(table.values.empty()) {
+            msg::log_error("{}: biome source table {} is empty; the world is skipped", where, table.id);
+            return false;
+        }
+
+        stack.tables.push_back(std::move(table));
+    }
+
+    auto layers = utils::find_child(settings, "layers");
+
+    if(layers.invalid() || !layers.is_seq()) {
+        msg::log_error("{}: biome_source needs a layers sequence; the world is skipped", where);
+        return false;
+    }
+
+    for(auto child : layers.children()) {
+        if(!child.is_map()) {
+            msg::log_error("{}: every biome source layer must be a mapping; the world is skipped", where);
+            return false;
+        }
+
+        auto id_text = utils::parse_string(child, "id");
+
+        if(!id_text.has_value() || id_text->empty()) {
+            msg::log_error("{}: every biome source layer needs an id; the world is skipped", where);
+            return false;
+        }
+
+        auto id = std::string(id_text.value());
+
+        if(layered_find_layer(stack, id) >= 0) {
+            msg::log_error("{}: duplicate biome source layer {}; the world is skipped", where, id);
+            return false;
+        }
+
+        auto op_text = utils::parse_string(child, "op");
+
+        if(!op_text.has_value()) {
+            msg::log_error("{}: biome source layer {} needs an op; the world is skipped", where, id);
+            return false;
+        }
+
+        auto op = layered_op_from_name(op_text.value());
+
+        if(!op.has_value()) {
+            msg::log_error("{}: biome source layer {} has unknown op {}; the world is skipped", where, id, op_text.value());
+            return false;
+        }
+
+        LayeredDef definition;
+        definition.id = id;
+        definition.op = op.value();
+
+        if(auto salt = utils::parse_integer<long long>(child, "salt")) {
+            definition.salt = static_cast<std::uint64_t>(salt.value());
+        }
+
+        if(auto parent_text = utils::parse_string(child, "parent")) {
+            definition.parent = layered_find_layer(stack, parent_text.value());
+
+            if(definition.parent < 0) {
+                msg::log_error("{}: biome source layer {} has unknown parent {}; the world is skipped", where, id, parent_text.value());
+                return false;
+            }
+        }
+
+        if(auto parent2_text = utils::parse_string(child, "parent2")) {
+            definition.parent2 = layered_find_layer(stack, parent2_text.value());
+
+            if(definition.parent2 < 0) {
+                msg::log_error("{}: biome source layer {} has unknown parent2 {}; the world is skipped", where, id, parent2_text.value());
+                return false;
+            }
+        }
+
+        if(auto table_text = utils::parse_string(child, "table")) {
+            definition.table = layered_find_table(stack, table_text.value());
+
+            if(definition.table < 0) {
+                msg::log_error("{}: biome source layer {} has unknown table {}; the world is skipped", where, id, table_text.value());
+                return false;
+            }
+        }
+
+        if(definition.op == layered_op::CONTINENT) {
+            if(definition.parent >= 0) {
+                msg::log_error("{}: biome source layer {} is a root and cannot have a parent; the world is skipped", where, id);
+                return false;
+            }
+
+            definition.scale = LAYERED_CONTINENT_SCALE;
+        }
+        else {
+            if(definition.parent < 0) {
+                msg::log_error("{}: biome source layer {} needs a parent; the world is skipped", where, id);
+                return false;
+            }
+
+            auto& parent = stack.layers[static_cast<std::size_t>(definition.parent)];
+
+            if(definition.op == layered_op::ZOOM || definition.op == layered_op::FUZZY_ZOOM) {
+                if(parent.scale <= 1 || parent.scale % 2) {
+                    msg::log_error("{}: biome source layer {} cannot zoom parent {}; the world is skipped", where, id, parent.id);
+                    return false;
+                }
+
+                definition.scale = parent.scale / 2;
+            }
+            else {
+                definition.scale = parent.scale;
+            }
+        }
+
+        if(definition.op == layered_op::BIOME && definition.table < 0) {
+            msg::log_error("{}: biome source layer {} needs a table; the world is skipped", where, id);
+            return false;
+        }
+
+        if(definition.op == layered_op::RIVER_MIX) {
+            if(definition.parent2 < 0) {
+                msg::log_error("{}: biome source layer {} needs a parent2; the world is skipped", where, id);
+                return false;
+            }
+
+            auto& parent2 = stack.layers[static_cast<std::size_t>(definition.parent2)];
+
+            if(parent2.scale != definition.scale) {
+                msg::log_error("{}: biome source layer {} mixes layers with different scales; the world is skipped", where, id);
+                return false;
+            }
+        }
+
+        stack.layers.push_back(std::move(definition));
+    }
+
+    auto scale4_text = utils::parse_string(settings, "scale4");
+
+    if(!scale4_text.has_value()) {
+        msg::log_error("{}: biome_source needs scale4; the world is skipped", where);
+        return false;
+    }
+
+    stack.scale4 = layered_find_layer(stack, scale4_text.value());
+
+    if(stack.scale4 < 0 || stack.layers[static_cast<std::size_t>(stack.scale4)].scale != 4) {
+        msg::log_error("{}: biome_source scale4 must name a layer at 1:4; the world is skipped", where);
+        return false;
+    }
+
+    if(auto scale1_text = utils::parse_string(settings, "scale1")) {
+        stack.scale1 = layered_find_layer(stack, scale1_text.value());
+
+        if(stack.scale1 < 0 || stack.layers[static_cast<std::size_t>(stack.scale1)].scale != 1) {
+            msg::log_error("{}: biome_source scale1 must name a layer at 1:1; the world is skipped", where);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static int layered_floor_div(int value, int divisor)
+{
+    auto quotient = value / divisor;
+    auto remainder = value % divisor;
+
+    if(remainder < 0) {
+        quotient -= 1;
+    }
+
+    return quotient;
+}
+
+static std::uint64_t layered_mix(std::uint64_t value)
+{
+    value ^= value >> 30;
+    value *= UINT64_C(0xBF58476D1CE4E5B9);
+    value ^= value >> 27;
+    value *= UINT64_C(0x94D049BB133111EB);
+    value ^= value >> 31;
+
+    return value;
+}
+
+static std::uint64_t layered_hash(std::uint64_t seed, std::uint64_t salt, int x, int z)
+{
+    auto value = seed ^ salt;
+    value ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) * UINT64_C(0x9E3779B97F4A7C15);
+    value ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(z)) * UINT64_C(0xC2B2AE3D27D4EB4F);
+
+    return layered_mix(value);
+}
+
+static std::uint64_t layered_step_seed(std::uint64_t seed, std::uint64_t salt)
+{
+    return seed * UINT64_C(6364136223846793005) + salt + UINT64_C(1442695040888963407);
+}
+
+static std::uint64_t layered_chunk_seed(std::uint64_t seed, int x, int z)
+{
+    return layered_hash(layered_step_seed(seed, UINT64_C(0x165667B19E3779F9)), UINT64_C(0), x, z);
+}
+
+static bool layered_is_zoom(layered_op op)
+{
+    return op == layered_op::ZOOM || op == layered_op::FUZZY_ZOOM;
+}
+
+static std::size_t layered_index(const LayeredRect& rect, int x, int z)
+{
+    auto local_x = static_cast<std::size_t>(x - rect.x);
+    auto local_z = static_cast<std::size_t>(z - rect.z);
+
+    return local_z * static_cast<std::size_t>(rect.w) + local_x;
+}
+
+static std::size_t layered_parent_index(const LayeredRect& rect, int x, int z)
+{
+    return layered_index(rect, x, z);
+}
+
+static LayeredRect layered_zoom_parent(const LayeredRect& rect)
+{
+    auto min_x = layered_floor_div(rect.x, 2);
+    auto min_z = layered_floor_div(rect.z, 2);
+    auto max_x = layered_floor_div(rect.x + rect.w - 1, 2);
+    auto max_z = layered_floor_div(rect.z + rect.h - 1, 2);
+
+    LayeredRect result;
+    result.x = min_x;
+    result.z = min_z;
+    result.w = max_x - min_x + 1;
+    result.h = max_z - min_z + 1;
+
+    return result;
+}
+
+static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t value)
+{
+    if(value == LAYERED_OCEAN) {
+        return stack.symbols[static_cast<std::size_t>(layered_symbol::OCEAN)];
+    }
+
+    if(value == LAYERED_DEEP_OCEAN) {
+        return stack.symbols[static_cast<std::size_t>(layered_symbol::DEEP_OCEAN)];
+    }
+
+    if(value == LAYERED_RIVER) {
+        return stack.symbols[static_cast<std::size_t>(layered_symbol::RIVER)];
+    }
+
+    if(value >= 0) {
+        return static_cast<biome_id_type>(value);
+    }
+
+    return BIOME_ID_NULL;
+}
+
+static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int layer_index, const LayeredRect& rect,
+    std::vector<std::int32_t>& out)
+{
+    assert(layer_index >= 0 && layer_index < static_cast<int>(stack.layers.size()));
+
+    auto& layer = stack.layers[static_cast<std::size_t>(layer_index)];
+
+    out.resize(static_cast<std::size_t>(rect.w) * static_cast<std::size_t>(rect.h));
+
+    if(layer.op == layered_op::CONTINENT) {
+        for(auto z = rect.z; z < rect.z + rect.h; ++z) {
+            for(auto x = rect.x; x < rect.x + rect.w; ++x) {
+                auto value = layered_hash(seed, layer.salt, layered_floor_div(x, 4), layered_floor_div(z, 4));
+                auto& cell = out[layered_index(rect, x, z)];
+
+                if(value % 100 < 38) {
+                    cell = LAYERED_OCEAN;
+                }
+                else {
+                    cell = LAYERED_LAND;
+                }
+            }
+        }
+
+        return;
+    }
+
+    LayeredRect parent_rect;
+
+    if(layered_is_zoom(layer.op)) {
+        parent_rect = layered_zoom_parent(rect);
+    }
+    else {
+        parent_rect.x = rect.x - 1;
+        parent_rect.z = rect.z - 1;
+        parent_rect.w = rect.w + 2;
+        parent_rect.h = rect.h + 2;
+    }
+
+    std::vector<std::int32_t> parent;
+    layered_evaluate(stack, seed, layer.parent, parent_rect, parent);
+
+    std::vector<std::int32_t> parent2;
+
+    if(layer.op == layered_op::RIVER_MIX) {
+        layered_evaluate(stack, seed, layer.parent2, parent_rect, parent2);
+    }
+
+    for(auto z = rect.z; z < rect.z + rect.h; ++z) {
+        for(auto x = rect.x; x < rect.x + rect.w; ++x) {
+            auto& cell = out[layered_index(rect, x, z)];
+
+            if(layered_is_zoom(layer.op)) {
+                auto parent_x = layered_floor_div(x, 2);
+                auto parent_z = layered_floor_div(z, 2);
+                auto index = layered_parent_index(parent_rect, parent_x, parent_z);
+
+                cell = parent[index];
+                continue;
+            }
+
+            auto center = parent[layered_parent_index(parent_rect, x, z)];
+
+            if(layer.op == layered_op::ADD_ISLAND) {
+                auto hash = layered_hash(seed, layer.salt, x, z);
+
+                if(center == LAYERED_OCEAN && hash % 100 < 12) {
+                    cell = LAYERED_LAND;
+                }
+                else {
+                    cell = center;
+                }
+            }
+            else if(layer.op == layered_op::REMOVE_OCEAN) {
+                if(center != LAYERED_OCEAN) {
+                    cell = center;
+                    continue;
+                }
+
+                auto land_neighbours = 0;
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        if(dx == 0 && dz == 0) {
+                            continue;
+                        }
+
+                        auto index = layered_parent_index(parent_rect, x + dx, z + dz);
+                        auto neighbour = parent[index];
+
+                        if(neighbour == LAYERED_LAND) {
+                            land_neighbours += 1;
+                        }
+                    }
+                }
+
+                if(land_neighbours >= 4) {
+                    cell = LAYERED_LAND;
+                }
+                else {
+                    cell = LAYERED_OCEAN;
+                }
+            }
+            else if(layer.op == layered_op::DEEP_OCEAN) {
+                if(center != LAYERED_OCEAN) {
+                    cell = center;
+                    continue;
+                }
+
+                auto ocean_neighbours = 0;
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        if(dx == 0 && dz == 0) {
+                            continue;
+                        }
+
+                        auto index = layered_parent_index(parent_rect, x + dx, z + dz);
+                        auto neighbour = parent[index];
+
+                        if(neighbour < LAYERED_LAND) {
+                            ocean_neighbours += 1;
+                        }
+                    }
+                }
+
+                if(ocean_neighbours >= 5) {
+                    cell = LAYERED_DEEP_OCEAN;
+                }
+                else {
+                    cell = LAYERED_OCEAN;
+                }
+            }
+            else if(layer.op == layered_op::BIOME) {
+                if(center < LAYERED_LAND) {
+                    cell = center;
+                    continue;
+                }
+
+                auto& table = stack.tables[static_cast<std::size_t>(layer.table)];
+                auto index = layered_hash(seed, layer.salt, x, z) % table.values.size();
+
+                cell = static_cast<std::int32_t>(table.values[index]);
+            }
+            else if(layer.op == layered_op::SMOOTH) {
+                std::array<std::int32_t, 9> values {};
+
+                for(auto dz = -1; dz <= 1; dz += 1) {
+                    for(auto dx = -1; dx <= 1; dx += 1) {
+                        auto parent_index = layered_parent_index(parent_rect, x + dx, z + dz);
+                        auto values_index = static_cast<std::size_t>((dz + 1) * 3 + dx + 1);
+                        values[values_index] = parent[parent_index];
+                    }
+                }
+
+                auto best = center;
+                auto best_count = 0;
+
+                for(auto value : values) {
+                    auto count = 0;
+
+                    for(auto other : values) {
+                        if(other == value) {
+                            count += 1;
+                        }
+                    }
+
+                    if(count > best_count) {
+                        best = value;
+                        best_count = count;
+                    }
+                }
+
+                cell = best;
+            }
+            else if(layer.op == layered_op::RIVER_INIT) {
+                auto chunk_seed = layered_chunk_seed(seed ^ layer.salt, x, z);
+
+                if(center >= LAYERED_LAND && chunk_seed % 100 < 12) {
+                    cell = 1;
+                }
+                else {
+                    cell = 0;
+                }
+            }
+            else if(layer.op == layered_op::RIVER) {
+                cell = center & 0x01;
+            }
+            else if(layer.op == layered_op::RIVER_MIX) {
+                auto index = layered_parent_index(parent_rect, x, z);
+                auto river = parent2[index];
+
+                if(center < LAYERED_LAND) {
+                    cell = center;
+                }
+                else if(river) {
+                    cell = LAYERED_RIVER;
+                }
+                else {
+                    cell = center;
+                }
+            }
+            else {
+                cell = center;
+            }
+        }
+    }
+}
+
+template<>
+std::shared_ptr<void> BiomeSource<LayeredBiomeSource>::create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition,
+    std::string_view where)
+{
+    auto state = std::make_shared<LayeredSourceState>();
+
+    if(!layered_parse_stack(settings, state->stack, state->seed_salt, where)) {
+        return nullptr;
+    }
+
+    return state;
+}
+
+template<>
+void BiomeSource<LayeredBiomeSource>::fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& out)
+{
+    auto state = static_cast<LayeredSourceState*>(world->biome_source_state());
+
+    assert(state);
+
+    auto seed = world->seed;
+
+    std::call_once(state->seed_once, [state, seed] {
+        state->seed = seed ^ state->seed_salt;
+    });
+
+    auto origin_x = static_cast<int>(cpos.x()) * BIOME_CELL_SIZE - BIOME_CELL_BORDER;
+    auto origin_z = static_cast<int>(cpos.y()) * BIOME_CELL_SIZE - BIOME_CELL_BORDER;
+    LayeredRect cell_rect;
+    cell_rect.x = origin_x;
+    cell_rect.z = origin_z;
+    cell_rect.w = BIOME_CELL_GRID;
+    cell_rect.h = BIOME_CELL_GRID;
+
+    std::vector<std::int32_t> cells;
+    layered_evaluate(state->stack, state->seed, state->stack.scale4, cell_rect, cells);
+
+    for(std::size_t i = 0; i < cells.size(); ++i) {
+        out.cells[i] = layered_biome_id(state->stack, cells[i]);
+    }
+
+    if(state->stack.scale1 >= 0) {
+        LayeredRect block_rect;
+        block_rect.x = static_cast<int>(cpos.x()) * static_cast<int>(constant::CHUNK_SIZE);
+        block_rect.z = static_cast<int>(cpos.y()) * static_cast<int>(constant::CHUNK_SIZE);
+        block_rect.w = static_cast<int>(constant::CHUNK_SIZE);
+        block_rect.h = static_cast<int>(constant::CHUNK_SIZE);
+
+        std::vector<std::int32_t> blocks;
+        layered_evaluate(state->stack, state->seed, state->stack.scale1, block_rect, blocks);
+
+        for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
+            out.blocks[i] = layered_biome_id(state->stack, blocks[i]);
+        }
+
+        return;
+    }
+
+    for(auto z = 0; z < static_cast<int>(constant::CHUNK_SIZE); ++z) {
+        for(auto x = 0; x < static_cast<int>(constant::CHUNK_SIZE); ++x) {
+            auto cell_x = BIOME_CELL_BORDER + x / BIOME_CELL_SIZE;
+            auto cell_z = BIOME_CELL_BORDER + z / BIOME_CELL_SIZE;
+            auto index = static_cast<std::size_t>(z) * constant::CHUNK_SIZE + static_cast<std::size_t>(x);
+            auto cell_index = static_cast<std::size_t>(cell_z) * BIOME_CELL_GRID + static_cast<std::size_t>(cell_x);
+
+            out.blocks[index] = out.cells[cell_index];
+        }
+    }
+}
+
+void LayeredBiomeSource::register_source(void)
+{
+    biome_source_map::add<LayeredBiomeSource>("layered");
+}

@@ -71,30 +71,54 @@ overworld:
     clouds: {}
 
   biome_source:
-    type: nearest
-    axes: [temperature, humidity]
-    weights: [1.0, 1.0]
-    entries:
-      - biome: builtin:vox2_rainforest
-        target: [95, 88]
-      - biome: builtin:vox2_marsh
-        target: [55, 88]
-      - biome: builtin:vox2_seasonal_forest
-        target: [85, 70]
-      - biome: builtin:vox2_forest
-        target: [75, 50]
-      - biome: builtin:vox2_taiga
-        target: [30, 55]
-      - biome: builtin:vox2_plains
-        target: [55, 30]
-      - biome: builtin:vox2_savanna
-        target: [80, 15]
-      - biome: builtin:vox2_shrubland
-        target: [60, 20]
-      - biome: builtin:vox2_desert
-        target: [95, 8]
-      - biome: builtin:vox2_tundra
-        target: [8, 40]
+    type: layered
+    seed_salt: 0
+    scale4: river_mix
+    biomes:
+      ocean: builtin:vox2_plains
+      deep_ocean: builtin:vox2_plains
+      river: builtin:vox2_marsh
+    tables:
+      seasonal:
+        - builtin:vox2_plains
+        - builtin:vox2_forest
+        - builtin:vox2_taiga
+        - builtin:vox2_tundra
+        - builtin:vox2_desert
+        - builtin:vox2_savanna
+        - builtin:vox2_shrubland
+        - builtin:vox2_rainforest
+        - builtin:vox2_seasonal_forest
+        - builtin:vox2_marsh
+    layers:
+      - {id: continent, op: continent, salt: 1}
+      - {id: fuzzy, op: fuzzy_zoom, salt: 2000, parent: continent}
+      - {id: land_2048, op: add_island, salt: 1, parent: fuzzy}
+      - {id: zoom_1024, op: zoom, salt: 2001, parent: land_2048}
+      - {id: land_1024a, op: add_island, salt: 2, parent: zoom_1024}
+      - {id: land_1024b, op: add_island, salt: 50, parent: land_1024a}
+      - {id: land_1024c, op: add_island, salt: 70, parent: land_1024b}
+      - {id: remove_ocean, op: remove_ocean, salt: 2, parent: land_1024c}
+      - {id: land_1024d, op: add_island, salt: 3, parent: remove_ocean}
+      - {id: zoom_512, op: zoom, salt: 2002, parent: land_1024d}
+      - {id: zoom_256, op: zoom, salt: 2003, parent: zoom_512}
+      - {id: deep_ocean, op: deep_ocean, salt: 4, parent: zoom_256}
+      - {id: biome, op: biome, salt: 200, parent: deep_ocean, table: seasonal}
+      - {id: zoom_64, op: zoom, salt: 1000, parent: biome}
+      - {id: zoom_32, op: zoom, salt: 1001, parent: zoom_64}
+      - {id: zoom_16, op: zoom, salt: 1000, parent: zoom_32}
+      - {id: zoom_8, op: zoom, salt: 1001, parent: zoom_16}
+      - {id: zoom_4, op: zoom, salt: 1002, parent: zoom_8}
+      - {id: smooth, op: smooth, salt: 1000, parent: zoom_4}
+      - {id: river_init, op: river_init, salt: 100, parent: deep_ocean}
+      - {id: river_zoom_64, op: zoom, salt: 1000, parent: river_init}
+      - {id: river_zoom_32, op: zoom, salt: 1001, parent: river_zoom_64}
+      - {id: river_zoom_16, op: zoom, salt: 1000, parent: river_zoom_32}
+      - {id: river_zoom_8, op: zoom, salt: 1001, parent: river_zoom_16}
+      - {id: river_zoom_4, op: zoom, salt: 1002, parent: river_zoom_8}
+      - {id: river, op: river, salt: 1, parent: river_zoom_4}
+      - {id: river_smooth, op: smooth, salt: 1000, parent: river}
+      - {id: river_mix, op: river_mix, salt: 100, parent: smooth, parent2: river_smooth}
 
 superflat:
   generator: superflat

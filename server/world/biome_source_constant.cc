@@ -46,7 +46,7 @@ std::shared_ptr<void> BiomeSource<ConstantBiomeSource>::create_state(ryml::Const
 }
 
 template<>
-void BiomeSource<ConstantBiomeSource>::fill(ServerWorld* world, [[maybe_unused]] const ChunkPosXZ& cpos, BiomeChunk& out)
+void BiomeSource<ConstantBiomeSource>::fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& out)
 {
     auto state = static_cast<ConstantBiomeSourceState*>(world->biome_source_state());
 
