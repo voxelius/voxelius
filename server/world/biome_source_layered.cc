@@ -21,16 +21,29 @@ constexpr static float LAYERED_OCEAN_THRESHOLD = 0.45f;
 constexpr static int LAYERED_EDGE_RADIUS = 4;
 constexpr static int LAYERED_EDGE_NOISE_CELL = 8;
 constexpr static std::size_t LAYERED_SYMBOL_COUNT = 4;
+constexpr static std::uint64_t RIVER_INIT_RANGE = 299999;
+
+// The shallow ocean keeps this many blocks between the land and the deep ocean
+constexpr static int LAYERED_DEEP_SHELF_BLOCKS = 32;
+
+constexpr static std::array LAYERED_CROSS = {
+    std::make_pair<int, int>(1, 0),
+    std::make_pair<int, int>(-1, 0),
+    std::make_pair<int, int>(0, 1),
+    std::make_pair<int, int>(0, -1),
+};
 
 enum class layered_op : std::uint8_t {
     CONTINENT,
     FUZZY_ZOOM,
+    JITTERED_ZOOM,
     ADD_ISLAND,
     ZOOM,
     REMOVE_OCEAN,
     DEEP_OCEAN,
     BIOME,
     SMOOTH,
+    EXPAND,
     SHORE,
     RIVER_INIT,
     RIVER,
@@ -93,6 +106,10 @@ static std::optional<layered_op> layered_op_from_name(std::string_view name)
         return layered_op::FUZZY_ZOOM;
     }
 
+    if(name == "jittered_zoom") {
+        return layered_op::JITTERED_ZOOM;
+    }
+
     if(name == "add_island") {
         return layered_op::ADD_ISLAND;
     }
@@ -115,6 +132,10 @@ static std::optional<layered_op> layered_op_from_name(std::string_view name)
 
     if(name == "smooth") {
         return layered_op::SMOOTH;
+    }
+
+    if(name == "expand") {
+        return layered_op::EXPAND;
     }
 
     if(name == "shore") {
@@ -163,6 +184,11 @@ static std::optional<layered_symbol> layered_symbol_from_name(std::string_view n
     }
 
     return std::nullopt;
+}
+
+static bool layered_is_zoom(layered_op op)
+{
+    return op == layered_op::ZOOM || op == layered_op::FUZZY_ZOOM || op == layered_op::JITTERED_ZOOM;
 }
 
 static int layered_find_layer(const LayeredStack& stack, std::string_view id)
@@ -381,7 +407,7 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
 
                 definition.scale = 1;
             }
-            else if(definition.op == layered_op::ZOOM || definition.op == layered_op::FUZZY_ZOOM) {
+            else if(layered_is_zoom(definition.op)) {
                 if(parent.scale <= 1 || parent.scale % 2) {
                     msg::log_error("{}: biome source layer {} cannot zoom parent {}; the world is skipped", where, id, parent.id);
                     return false;
@@ -484,9 +510,19 @@ static std::uint64_t layered_chunk_seed(std::uint64_t seed, int x, int z)
     return layered_hash(layered_step_seed(seed, UINT64_C(0x165667B19E3779F9)), UINT64_C(0), x, z);
 }
 
-static bool layered_is_zoom(layered_op op)
+static bool layered_is_ocean(std::int32_t value)
 {
-    return op == layered_op::ZOOM || op == layered_op::FUZZY_ZOOM;
+    return value == LAYERED_OCEAN || value == LAYERED_DEEP_OCEAN;
+}
+
+static std::int32_t layered_river_curve(std::int32_t value)
+{
+    // The vanilla river layer compares only the parity of the noise value
+    if(value >= 2) {
+        return 2 + (value & 1);
+    }
+
+    return value;
 }
 
 static std::size_t layered_index(const LayeredRect& rect, int x, int z)
@@ -576,6 +612,42 @@ static std::int32_t layered_majority(std::int32_t a, std::int32_t b, std::int32_
     return values[static_cast<std::size_t>(tie % values.size())];
 }
 
+static std::int32_t layered_jittered_pick(std::int32_t corner, std::int32_t east, std::int32_t south, std::int32_t south_east,
+    std::uint64_t random, int x, int z)
+{
+    if(corner == east && corner == south && corner == south_east) {
+        return corner;
+    }
+
+    // Vanilla's zoom keeps the corner of the 2x2 block and lets the other cells take a neighbour
+    auto even_x = 0 == (x & 1);
+    auto even_z = 0 == (z & 1);
+
+    if(even_x && even_z) {
+        return corner;
+    }
+
+    auto keep_corner = 0 == (random & 1);
+
+    if(even_x) {
+        if(keep_corner) {
+            return corner;
+        }
+
+        return south;
+    }
+
+    if(even_z) {
+        if(keep_corner) {
+            return corner;
+        }
+
+        return east;
+    }
+
+    return layered_majority(corner, east, south, south_east, random);
+}
+
 static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t value)
 {
     if(value == LAYERED_OCEAN) {
@@ -599,6 +671,82 @@ static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t va
     }
 
     return BIOME_ID_NULL;
+}
+
+static bool layered_is_biome_value(std::int32_t value)
+{
+    if(value >= LAYERED_BEACH && value < LAYERED_LAND) {
+        return true;
+    }
+
+    auto count = static_cast<std::int32_t>(biome_registry::all_definitions().size());
+
+    return value > LAYERED_LAND && value < count;
+}
+
+static std::int32_t layered_nearest_biome(const LayeredRect& rect, const std::vector<std::int32_t>& values, int x, int z)
+{
+    auto limit = std::max(rect.w, rect.h);
+
+    for(auto radius = 1; radius <= limit; radius += 1) {
+        for(auto dz = -radius; dz <= radius; dz += 1) {
+            auto dz_edge = dz == -radius || dz == radius;
+
+            for(auto dx = -radius; dx <= radius; dx += 1) {
+                auto dx_edge = dx == -radius || dx == radius;
+                auto on_ring = dx_edge || dz_edge;
+
+                if(on_ring) {
+                    auto neighbour_x = x + dx;
+                    auto neighbour_z = z + dz;
+
+                    if(neighbour_x < rect.x || neighbour_x >= rect.x + rect.w) {
+                        continue;
+                    }
+
+                    if(neighbour_z < rect.z || neighbour_z >= rect.z + rect.h) {
+                        continue;
+                    }
+
+                    auto value = values[layered_index(rect, neighbour_x, neighbour_z)];
+
+                    if(layered_is_biome_value(value)) {
+                        return value;
+                    }
+                }
+            }
+        }
+    }
+
+    return LAYERED_LAND;
+}
+
+// A layer can leave a cell with a marker instead of a biome;
+// take the closest real biome so no unknown id reaches the slice
+static void layered_repair_values(const LayeredRect& rect, std::vector<std::int32_t>& values)
+{
+    auto patches = std::vector<std::pair<std::size_t, std::int32_t>>();
+
+    for(auto z = rect.z; z < rect.z + rect.h; ++z) {
+        for(auto x = rect.x; x < rect.x + rect.w; ++x) {
+            auto index = layered_index(rect, x, z);
+            auto value = values[index];
+
+            if(layered_is_biome_value(value)) {
+                continue;
+            }
+
+            auto neighbour = layered_nearest_biome(rect, values, x, z);
+
+            if(layered_is_biome_value(neighbour)) {
+                patches.emplace_back(index, neighbour);
+            }
+        }
+    }
+
+    for(auto& patch : patches) {
+        values[patch.first] = patch.second;
+    }
 }
 
 static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int layer_index, const LayeredRect& rect,
@@ -644,7 +792,7 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                 auto cell_z = layered_floor_div(z, 4);
                 auto best_distance = std::numeric_limits<int>::max();
                 auto best_hash = UINT64_MAX;
-                auto best_value = static_cast<std::int32_t>(LAYERED_LAND);
+                auto best_value = parent[layered_parent_index(parent_rect, cell_x, cell_z)];
 
                 for(auto dz = -1; dz <= 1; dz += 1) {
                     for(auto dx = -1; dx <= 1; dx += 1) {
@@ -704,19 +852,31 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
         return;
     }
 
+    auto deep_margin = 0;
+
+    if(layer.op == layered_op::DEEP_OCEAN) {
+        deep_margin = std::max(1, LAYERED_DEEP_SHELF_BLOCKS / layer.scale);
+    }
+
     if(layered_is_zoom(layer.op)) {
-        if(layer.op == layered_op::FUZZY_ZOOM) {
-            parent_rect = layered_zoom_parent(rect, 1);
+        if(layer.op == layered_op::ZOOM) {
+            parent_rect = layered_zoom_parent(rect, 0);
         }
         else {
-            parent_rect = layered_zoom_parent(rect, 0);
+            parent_rect = layered_zoom_parent(rect, 1);
         }
     }
     else {
-        parent_rect.x = rect.x - 1;
-        parent_rect.z = rect.z - 1;
-        parent_rect.w = rect.w + 2;
-        parent_rect.h = rect.h + 2;
+        auto border = 1;
+
+        if(deep_margin) {
+            border = deep_margin;
+        }
+
+        parent_rect.x = rect.x - border;
+        parent_rect.z = rect.z - border;
+        parent_rect.w = rect.w + border * 2;
+        parent_rect.h = rect.h + border * 2;
     }
 
     std::vector<std::int32_t> parent;
@@ -739,14 +899,21 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
 
                 if(layer.op == layered_op::ZOOM) {
                     cell = parent[index];
+                    continue;
+                }
+
+                auto row = static_cast<std::size_t>(parent_rect.w);
+                auto corner = parent[index];
+                auto east = parent[index + 1];
+                auto south = parent[index + row];
+                auto south_east = parent[index + row + 1];
+                auto random = layered_hash(seed, layer.salt, x, z);
+
+                if(layer.op == layered_op::JITTERED_ZOOM) {
+                    cell = layered_jittered_pick(corner, east, south, south_east, random, x, z);
                 }
                 else {
-                    auto row = static_cast<std::size_t>(parent_rect.w);
-                    auto v0 = parent[index];
-                    auto v1 = parent[index + 1];
-                    auto v2 = parent[index + row];
-                    auto v3 = parent[index + row + 1];
-                    cell = layered_majority(v0, v1, v2, v3, layered_hash(seed, layer.salt, x, z));
+                    cell = layered_majority(corner, east, south, south_east, random);
                 }
 
                 continue;
@@ -800,29 +967,23 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                     continue;
                 }
 
-                auto ocean_neighbours = 0;
+                auto deep = true;
 
-                for(auto dz = -1; dz <= 1; dz += 1) {
-                    for(auto dx = -1; dx <= 1; dx += 1) {
+                for(auto dz = -deep_margin; dz <= deep_margin; dz += 1) {
+                    for(auto dx = -deep_margin; dx <= deep_margin; dx += 1) {
                         if(dx == 0 && dz == 0) {
                             continue;
                         }
 
                         auto index = layered_parent_index(parent_rect, x + dx, z + dz);
-                        auto neighbour = parent[index];
 
-                        if(neighbour < LAYERED_LAND) {
-                            ocean_neighbours += 1;
+                        if(!layered_is_ocean(parent[index])) {
+                            deep = false;
                         }
                     }
                 }
 
-                if(ocean_neighbours == 8) {
-                    cell = LAYERED_DEEP_OCEAN;
-                }
-                else {
-                    cell = LAYERED_OCEAN;
-                }
+                cell = deep ? LAYERED_DEEP_OCEAN : LAYERED_OCEAN;
             }
             else if(layer.op == layered_op::BIOME) {
                 if(center < LAYERED_LAND) {
@@ -866,6 +1027,23 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
 
                 cell = best;
             }
+            else if(layer.op == layered_op::EXPAND) {
+                auto expanded = 0;
+
+                if(center) {
+                    expanded = 1;
+                }
+
+                for(auto& offset : LAYERED_CROSS) {
+                    auto index = layered_parent_index(parent_rect, x + offset.first, z + offset.second);
+
+                    if(parent[index]) {
+                        expanded = 1;
+                    }
+                }
+
+                cell = expanded;
+            }
             else if(layer.op == layered_op::SHORE) {
                 if(center < LAYERED_LAND) {
                     cell = center;
@@ -874,17 +1052,12 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
 
                 auto coast = false;
 
-                for(auto dz = -1; dz <= 1; dz += 1) {
-                    for(auto dx = -1; dx <= 1; dx += 1) {
-                        if(dx == 0 && dz == 0) {
-                            continue;
-                        }
+                for(auto& offset : LAYERED_CROSS) {
+                    auto index = layered_parent_index(parent_rect, x + offset.first, z + offset.second);
+                    auto neighbour = parent[index];
 
-                        auto neighbour = parent[layered_parent_index(parent_rect, x + dx, z + dz)];
-
-                        if(neighbour < LAYERED_LAND) {
-                            coast = true;
-                        }
+                    if(neighbour < LAYERED_LAND) {
+                        coast = true;
                     }
                 }
 
@@ -893,8 +1066,8 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
             else if(layer.op == layered_op::RIVER_INIT) {
                 auto chunk_seed = layered_chunk_seed(seed ^ layer.salt, x, z);
 
-                if(center >= LAYERED_LAND && chunk_seed % 100 < 12) {
-                    cell = 1;
+                if(center >= LAYERED_LAND) {
+                    cell = 2 + static_cast<std::int32_t>(chunk_seed % RIVER_INIT_RANGE);
                 }
                 else {
                     cell = 0;
@@ -906,19 +1079,21 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                     continue;
                 }
 
+                auto curve = layered_river_curve(center);
                 auto edge = false;
 
-                for(auto dz = -1; dz <= 1; dz += 1) {
-                    for(auto dx = -1; dx <= 1; dx += 1) {
-                        if(dx == 0 && dz == 0) {
-                            continue;
-                        }
+                for(auto& offset : LAYERED_CROSS) {
+                    auto index = layered_parent_index(parent_rect, x + offset.first, z + offset.second);
+                    auto neighbour = parent[index];
 
-                        auto neighbour = parent[layered_parent_index(parent_rect, x + dx, z + dz)];
+                    // The ocean is not a river source;
+                    // otherwise every coast becomes a channel
+                    if(neighbour == 0) {
+                        continue;
+                    }
 
-                        if(neighbour != center) {
-                            edge = true;
-                        }
+                    if(layered_river_curve(neighbour) != curve) {
+                        edge = true;
                     }
                 }
 
@@ -928,7 +1103,7 @@ static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int 
                 auto index = layered_parent_index(parent_rect, x, z);
                 auto river = parent2[index];
 
-                if(center < LAYERED_LAND) {
+                if(layered_is_ocean(center)) {
                     cell = center;
                 }
                 else if(river) {
@@ -981,6 +1156,7 @@ void BiomeSource<LayeredBiomeSource>::fill(ServerWorld* world, const ChunkPosXZ&
 
     std::vector<std::int32_t> cells;
     layered_evaluate(state->stack, state->seed, state->stack.scale4, cell_rect, cells);
+    layered_repair_values(cell_rect, cells);
 
     for(std::size_t i = 0; i < cells.size(); ++i) {
         out.cells[i] = layered_biome_id(state->stack, cells[i]);
@@ -995,6 +1171,7 @@ void BiomeSource<LayeredBiomeSource>::fill(ServerWorld* world, const ChunkPosXZ&
 
         std::vector<std::int32_t> blocks;
         layered_evaluate(state->stack, state->seed, state->stack.scale1, block_rect, blocks);
+        layered_repair_values(block_rect, blocks);
 
         for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
             out.blocks[i] = layered_biome_id(state->stack, blocks[i]);

@@ -9,7 +9,7 @@ biomes.add("vox2_tundra", {
     land_surface = { name = "grass" },
     fluid = { name = "water", states = { level = "8", source = "true" } },
     shore_surface = { name = "sand" },
-    shore_filler = { name = "sand" },
+    shore_filler = { name = "gravel" },
     snow_surface = { name = "snow" },
   },
 

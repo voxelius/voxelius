@@ -9,7 +9,7 @@ biomes.add("vox2_marsh", {
     land_surface = { name = "grass" },
     fluid = { name = "water", states = { level = "8", source = "true" } },
     shore_surface = { name = "gravel" },
-    shore_filler = { name = "gravel" },
+    shore_filler = { name = "mud" },
   },
 
   scatter = {

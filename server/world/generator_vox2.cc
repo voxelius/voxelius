@@ -572,6 +572,7 @@ static void seed_state(Vox2State* state, std::uint64_t seed)
         auto temperature = make_climate_state(seeder, FNL_NOISE_OPENSIMPLEX2S, FNL_FRACTAL_FBM, 0.00042f, 3);
 
         state->bedrock = block_registry::find(Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "bedrock"));
+        state->fallback = block_registry::find(Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "stone"));
 
         state->ridge = std::make_unique<NoiseCache2D_4x4>(ridge);
         state->temperature = std::make_unique<NoiseCache2D_4x4>(temperature);
@@ -1145,7 +1146,7 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
             material_id = material.filler;
         }
 
-        blocks.set(i, material_id);
+        blocks.set(i, pick(material_id, state->fallback));
     }
 
     return true;
