@@ -51,6 +51,13 @@ constexpr static float NOISE_PRECISION = 3.3554432E7f;
 constexpr static float REFERENCE_SEA_LEVEL = 63.0f;
 constexpr static float REFERENCE_HEIGHT = 256.0f;
 
+constexpr static std::array SURFACE_OFFSETS = {
+    std::make_pair<int, int>(1, 0),
+    std::make_pair<int, int>(-1, 0),
+    std::make_pair<int, int>(0, 1),
+    std::make_pair<int, int>(0, -1),
+};
+
 constexpr static std::uint64_t SALT_BIOMES = UINT64_C(0xA54FF53A5F1D36F1);
 constexpr static std::uint64_t SALT_DENSITY = UINT64_C(0x6A09E667F3BCC909);
 constexpr static std::uint64_t SALT_STREAM = UINT64_C(0x9E3779B97F4A7C15);
@@ -94,6 +101,29 @@ struct Vox2SurfaceMaterial final {
     block_id_type fluid { BLOCK_ID_NULL };
 };
 
+struct Vox2SurfaceRange final {
+    bool enabled { false };
+    int min { 0 };
+    int max { 0 };
+};
+
+struct Vox2SurfaceOverride final {
+    std::vector<biome_id_type> biomes;
+    Vox2SurfaceRange y;
+    Vox2SurfaceRange height_above_sea;
+    Vox2SurfaceRange water_depth;
+    Vox2SurfaceRange slope;
+    Vox2SurfaceMaterial material;
+};
+
+struct Vox2SurfaceContext final {
+    biome_id_type biome { BIOME_ID_NULL };
+    BlockPos::value_type surface_y { Column::UNSET };
+    BlockPos::value_type sea_level { 0 };
+    BlockPos::value_type liquid_y { Column::UNSET };
+    int slope { 0 };
+};
+
 struct Vox2CellTerm final {
     float depth_term { 0.0f };
     float scale_term { 0.0f };
@@ -102,6 +132,7 @@ struct Vox2CellTerm final {
 struct Vox2State final {
     Vox2Settings settings;
     std::vector<BiomeShape> shapes;
+    std::vector<Vox2SurfaceOverride> surface_overrides;
     block_id_type bedrock { BLOCK_ID_NULL };
     std::once_flag seed_once;
 
@@ -221,13 +252,223 @@ static BiomeShape shape_at(const Vox2State* state, biome_id_type biome)
     return {};
 }
 
-static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2TerrainSample& sample, BlockPos::value_type surface_y,
-    const Vox2Settings& settings, const BiomeShape& shape)
+static std::optional<Vox2SurfaceRange> parse_surface_range(ryml::ConstNodeRef node, std::string_view where)
 {
-    Vox2SurfaceMaterial result {};
-    auto definition = biome_registry::find_definition(biome);
+    if(node.invalid()) {
+        return std::nullopt;
+    }
+
+    Vox2SurfaceRange range;
+
+    if(node.is_seq()) {
+        std::vector<int> values;
+
+        for(auto child : node.children()) {
+            auto value = utils::parse_integer<long long>(child);
+
+            if(!value.has_value()) {
+                msg::log_warning("{}: surface range must contain integers; the rule is ignored", where);
+                return std::nullopt;
+            }
+
+            values.push_back(static_cast<int>(value.value()));
+        }
+
+        if(values.size() != 2) {
+            msg::log_warning("{}: surface range must contain two values; the rule is ignored", where);
+            return std::nullopt;
+        }
+
+        range.min = values[0];
+        range.max = values[1];
+    }
+    else {
+        auto value = utils::parse_integer<long long>(node);
+
+        if(!value.has_value()) {
+            msg::log_warning("{}: surface range must be an integer or a pair; the rule is ignored", where);
+            return std::nullopt;
+        }
+
+        range.min = static_cast<int>(value.value());
+        range.max = range.min;
+    }
+
+    if(range.min > range.max) {
+        msg::log_warning("{}: surface range is reversed; the rule is ignored", where);
+        return std::nullopt;
+    }
+
+    range.enabled = true;
+
+    return range;
+}
+
+static block_id_type parse_surface_block(ryml::ConstNodeRef parent, std::string_view key, std::string_view where)
+{
+    auto text = utils::parse_string(parent, key);
+
+    if(!text.has_value()) {
+        return BLOCK_ID_NULL;
+    }
+
+    auto identifier = Identifier::from_string(text.value());
+    auto block = block_registry::find(identifier);
+
+    if(block == BLOCK_ID_NULL) {
+        msg::log_warning("{}: unknown block {}; the override field is ignored", where, text.value());
+    }
+
+    return block;
+}
+
+static bool parse_surface_override(ryml::ConstNodeRef node, Vox2SurfaceOverride& result, std::string_view where)
+{
+    auto when = utils::find_child(node, "when");
+
+    if(!when.invalid() && !when.is_map()) {
+        msg::log_warning("{}: when must be a mapping; the override is ignored", where);
+        return false;
+    }
+
+    if(!when.invalid()) {
+        if(auto biomes = utils::find_child(when, "biome"); !biomes.invalid()) {
+            if(!biomes.is_seq()) {
+                msg::log_warning("{}: biome must be a sequence; the override is ignored", where);
+                return false;
+            }
+
+            for(auto child : biomes.children()) {
+                auto text = utils::parse_string(child);
+
+                if(!text.has_value()) {
+                    msg::log_warning("{}: biome entries must be strings; the entry is ignored", where);
+                    continue;
+                }
+
+                auto identifier = Identifier::from_string(text.value());
+                auto biome = biome_registry::find(identifier);
+
+                if(biome == BIOME_ID_NULL) {
+                    msg::log_warning("{}: unknown biome {}; the entry is ignored", where, text.value());
+                    continue;
+                }
+
+                result.biomes.push_back(biome);
+            }
+
+            if(result.biomes.empty()) {
+                msg::log_warning("{}: no usable biomes; the override is ignored", where);
+                return false;
+            }
+        }
+
+        auto parse_condition = [&](std::string_view key, Vox2SurfaceRange& range) {
+            auto node = utils::find_child(when, key);
+
+            if(node.invalid()) {
+                return true;
+            }
+
+            auto condition_where = std::format("{}.{}", where, key);
+            auto value = parse_surface_range(node, condition_where);
+
+            if(!value.has_value()) {
+                return false;
+            }
+
+            range = value.value();
+
+            return true;
+        };
+
+        auto parsed = parse_condition("y", result.y);
+
+        parsed = parse_condition("height_above_sea", result.height_above_sea) && parsed;
+        parsed = parse_condition("water_depth", result.water_depth) && parsed;
+        parsed = parse_condition("slope", result.slope) && parsed;
+
+        if(!parsed) {
+            return false;
+        }
+    }
+
+    result.material.top = parse_surface_block(node, "top", where);
+    result.material.filler = parse_surface_block(node, "filler", where);
+    result.material.base = parse_surface_block(node, "base", where);
+    result.material.fluid = parse_surface_block(node, "fluid", where);
+
+    auto empty = true;
+    empty = empty && result.material.top == BLOCK_ID_NULL;
+    empty = empty && result.material.filler == BLOCK_ID_NULL;
+    empty = empty && result.material.base == BLOCK_ID_NULL;
+    empty = empty && result.material.fluid == BLOCK_ID_NULL;
+
+    if(empty) {
+        msg::log_warning("{}: override has no material fields; it is ignored", where);
+        return false;
+    }
+
+    return true;
+}
+
+static void parse_surface_overrides(ryml::ConstNodeRef settings, std::vector<Vox2SurfaceOverride>& overrides, std::string_view where)
+{
+    auto surface = utils::find_child(settings, "surface");
+
+    if(surface.invalid()) {
+        return;
+    }
+
+    if(!surface.is_map()) {
+        msg::log_warning("{}: surface must be a mapping; the defaults are used", where);
+        return;
+    }
+
+    auto rules = utils::find_child(surface, "overrides");
+
+    if(rules.invalid()) {
+        return;
+    }
+
+    if(!rules.is_seq()) {
+        msg::log_warning("{}: surface.overrides must be a sequence; the defaults are used", where);
+        return;
+    }
+
+    auto index = 0;
+
+    for(auto child : rules.children()) {
+        auto rule_where = std::format("{}.surface.overrides[{}]", where, index);
+        index += 1;
+
+        if(!child.is_map()) {
+            msg::log_warning("{}: override must be a mapping; it is ignored", rule_where);
+            continue;
+        }
+
+        Vox2SurfaceOverride rule;
+
+        if(parse_surface_override(child, rule, rule_where)) {
+            overrides.push_back(std::move(rule));
+        }
+    }
+}
+
+static bool surface_range_matches(const Vox2SurfaceRange& range, int value)
+{
+    return !range.enabled || (value >= range.min && value <= range.max);
+}
+
+static Vox2SurfaceMaterial resolve_surface(const Vox2State* state, const Vox2SurfaceContext& context, const Vox2TerrainSample& sample,
+    const BiomeShape& shape)
+{
+    auto& settings = state->settings;
+    auto surface_y = context.surface_y;
+    auto definition = biome_registry::find_definition(context.biome);
     auto shore_surface = BLOCK_ID_NULL;
     auto shore_filler = BLOCK_ID_NULL;
+    Vox2SurfaceMaterial result {};
 
     if(definition) {
         result.top = definition->palette_land_surface.cached;
@@ -262,6 +503,45 @@ static Vox2SurfaceMaterial resolve_surface(biome_id_type biome, const Vox2Terrai
 
     if(surface_y != Column::UNSET && surface_y < settings.sea_level) {
         result.top = shore_filler;
+    }
+
+    if(surface_y == Column::UNSET) {
+        return result;
+    }
+
+    auto height_above_sea = static_cast<int>(surface_y - context.sea_level);
+    auto water_depth = 0;
+
+    if(context.liquid_y != Column::UNSET) {
+        water_depth = std::max(0, static_cast<int>(context.liquid_y - surface_y));
+    }
+
+    for(auto& rule : state->surface_overrides) {
+        if(!rule.biomes.empty() && !std::ranges::contains(rule.biomes, context.biome)) {
+            continue;
+        }
+
+        if(!surface_range_matches(rule.y, static_cast<int>(surface_y))) {
+            continue;
+        }
+
+        if(!surface_range_matches(rule.height_above_sea, height_above_sea)) {
+            continue;
+        }
+
+        if(!surface_range_matches(rule.water_depth, water_depth)) {
+            continue;
+        }
+
+        if(!surface_range_matches(rule.slope, context.slope)) {
+            continue;
+        }
+
+        result.top = pick(rule.material.top, result.top);
+        result.filler = pick(rule.material.filler, result.filler);
+        result.base = pick(rule.material.base, result.base);
+        result.fluid = pick(rule.material.fluid, result.fluid);
+        break;
     }
 
     return result;
@@ -402,6 +682,61 @@ static biome_id_type cell_at(const BiomeChunk& chunk, int cell_x, int cell_z)
     auto index = z * BIOME_CELL_GRID + x;
 
     return chunk.cells[index];
+}
+
+static int surface_slope(const ColumnSlice& columns, int local_x, int local_z)
+{
+    auto& column = columns[static_cast<std::size_t>(local_z) * constant::CHUNK_SIZE + static_cast<std::size_t>(local_x)];
+
+    if(!column.is_valid()) {
+        return 0;
+    }
+
+    auto slope = 0;
+
+    for(auto& offset : SURFACE_OFFSETS) {
+        auto x = local_x + offset.first;
+        auto z = local_z + offset.second;
+
+        auto inside = true;
+        inside = inside && x >= 0 && z >= 0;
+        inside = inside && x < static_cast<int>(constant::CHUNK_SIZE);
+        inside = inside && z < static_cast<int>(constant::CHUNK_SIZE);
+
+        if(!inside) {
+            continue;
+        }
+
+        auto& neighbor = columns[static_cast<std::size_t>(z) * constant::CHUNK_SIZE + static_cast<std::size_t>(x)];
+
+        if(neighbor.is_valid()) {
+            slope = std::max(slope, std::abs(static_cast<int>(column.surface_y - neighbor.surface_y)));
+        }
+    }
+
+    return slope;
+}
+
+static int surface_slope(ServerWorld* world, const BlockPosXZ& pos)
+{
+    auto& column = utils::heightmap_probe_slow(world, pos);
+
+    if(!column.is_valid()) {
+        return 0;
+    }
+
+    auto slope = 0;
+
+    for(auto& offset : SURFACE_OFFSETS) {
+        auto neighbor_pos = BlockPosXZ(pos.x() + offset.first, pos.y() + offset.second);
+        auto& neighbor = utils::heightmap_probe_slow(world, neighbor_pos);
+
+        if(neighbor.is_valid()) {
+            slope = std::max(slope, std::abs(static_cast<int>(column.surface_y - neighbor.surface_y)));
+        }
+    }
+
+    return slope;
 }
 
 static ColumnSlice build_column(Vox2State* state, int chunk_x, int chunk_z, const BiomeChunk& chunk)
@@ -703,6 +1038,7 @@ std::shared_ptr<void> Generator<Vox2Generator>::create_state(ryml::ConstNodeRef 
     state->settings = values;
     state->shapes.assign(biome_registry::all_definitions().size(), BiomeShape {});
     parse_biome_shapes(settings, state->shapes, where);
+    parse_surface_overrides(settings, state->surface_overrides, where);
 
     return state;
 }
@@ -753,9 +1089,16 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
         auto surface = columns[i].surface_y;
         auto sample = sample_terrain(state, bpos.x(), bpos.y());
 
+        Vox2SurfaceContext context;
+        context.biome = biomes[i];
+        context.surface_y = surface;
+        context.sea_level = settings.sea_level;
+        context.liquid_y = columns[i].liquid_y;
+        context.slope = surface_slope(columns, static_cast<int>(lpos.x()), static_cast<int>(lpos.y()));
+
         surfaces[i] = surface;
         bedrock_depths[i] = bedrock_depth(world->seed, bpos.x(), bpos.y());
-        materials[i] = resolve_surface(biomes[i], sample, surface, settings, shape_at(state, biomes[i]));
+        materials[i] = resolve_surface(state, context, sample, shape_at(state, biomes[i]));
     }
 
     for(std::size_t i = 0; i < constant::CHUNK_VOLUME; ++i) {
@@ -808,7 +1151,15 @@ block_id_type Generator<Vox2Generator>::surface_block(ServerWorld* world, const 
 
     auto biome = world->biome_at(pos);
     auto sample = sample_terrain(state, pos.x(), pos.y());
-    auto material = resolve_surface(biome, sample, column.surface_y, state->settings, shape_at(state, biome));
+
+    Vox2SurfaceContext context;
+    context.biome = biome;
+    context.surface_y = column.surface_y;
+    context.sea_level = state->settings.sea_level;
+    context.liquid_y = column.liquid_y;
+    context.slope = surface_slope(world, pos);
+
+    auto material = resolve_surface(state, context, sample, shape_at(state, biome));
 
     return material.top;
 }

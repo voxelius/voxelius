@@ -52,6 +52,17 @@ overworld:
       builtin:vox2_deep_ocean: {depth: -1.8, scale: 0.1}
       builtin:vox2_river: {depth: -0.5, scale: 0.0}
       builtin:vox2_beach: {depth: 0.0, scale: 0.025}
+    surface:
+      overrides:
+        - when: {biome: [builtin:vox2_marsh], water_depth: [1, 2]}
+          top: builtin:grass
+          filler: builtin:dirt
+        - when: {biome: [builtin:vox2_marsh], water_depth: [3, 100]}
+          top: builtin:mud
+          filler: builtin:mud
+        - when: {slope: [3, 100]}
+          top: builtin:stone
+          filler: builtin:stone
 
   weather:
     - builtin:clear
