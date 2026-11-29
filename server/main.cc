@@ -30,12 +30,27 @@
 #include "server/net/whitelist.hh"
 #include "server/system/collector.hh"
 #include "server/universe.hh"
-#include "server/world/biome_source_constant.hh"
-#include "server/world/biome_source_layered.hh"
 #include "server/world/chunk_loader.hh"
 #include "server/world/chunk_unloader.hh"
 #include "server/world/generator_superflat.hh"
 #include "server/world/generator_vox2.hh"
+#include "server/world/layer_op_add_island.hh"
+#include "server/world/layer_op_biome.hh"
+#include "server/world/layer_op_biome_edge.hh"
+#include "server/world/layer_op_constant.hh"
+#include "server/world/layer_op_continent.hh"
+#include "server/world/layer_op_deep_ocean.hh"
+#include "server/world/layer_op_expand.hh"
+#include "server/world/layer_op_fuzzy_zoom.hh"
+#include "server/world/layer_op_jittered_zoom.hh"
+#include "server/world/layer_op_remove_ocean.hh"
+#include "server/world/layer_op_river.hh"
+#include "server/world/layer_op_river_init.hh"
+#include "server/world/layer_op_river_mix.hh"
+#include "server/world/layer_op_shore.hh"
+#include "server/world/layer_op_smooth.hh"
+#include "server/world/layer_op_voronoi.hh"
+#include "server/world/layer_op_zoom.hh"
 #include "server/world/world.hh"
 #include "server/world/worldgen.hh"
 
@@ -105,8 +120,23 @@ static void wrapped_main(int argc, char** argv)
 
     api_server::register_libraries();
 
-    ConstantBiomeSource::register_source();
-    LayeredBiomeSource::register_source();
+    AddIslandOp::register_layer_op();
+    BiomeEdgeOp::register_layer_op();
+    BiomeOp::register_layer_op();
+    ConstantOp::register_layer_op();
+    ContinentOp::register_layer_op();
+    DeepOceanOp::register_layer_op();
+    ExpandOp::register_layer_op();
+    FuzzyZoomOp::register_layer_op();
+    JitteredZoomOp::register_layer_op();
+    RemoveOceanOp::register_layer_op();
+    RiverInitOp::register_layer_op();
+    RiverMixOp::register_layer_op();
+    RiverOp::register_layer_op();
+    ShoreOp::register_layer_op();
+    SmoothOp::register_layer_op();
+    VoronoiOp::register_layer_op();
+    ZoomOp::register_layer_op();
 
     Vox2Generator::register_generator();
     SuperflatGenerator::register_generator();

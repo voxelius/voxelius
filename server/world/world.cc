@@ -14,7 +14,7 @@
 
 #include "server/utils/heightmap.hh"
 #include "server/utils/rotate.hh"
-#include "server/world/biome_source_map.hh"
+#include "server/world/biome_source.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/placement_scatter.hh"
 
@@ -159,11 +159,7 @@ const BiomeChunk& ServerWorld::sample_biomes(const ChunkPosXZ& pos)
     auto entry = get_biome_entry(pos);
 
     std::call_once(entry->init_flag, [this, pos, entry] {
-        auto source = m_server_definition->biome_source;
-
-        assert(source);
-
-        source->fill(this, pos, entry->data);
+        biome_source::fill(this, pos, entry->data);
     });
 
     return entry->data;

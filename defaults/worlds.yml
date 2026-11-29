@@ -82,7 +82,6 @@ overworld:
     clouds: {}
 
   biome_source:
-    type: layered
     seed_salt: 0
     scale4: river_mix
     scale1: voronoi
@@ -149,5 +148,7 @@ superflat:
     - builtin:rain
     - builtin:thunderstorm
   biome_source:
-    type: constant
-    biome: builtin:vox2_plains
+    layers:
+      - {id: flat, op: constant, biome: builtin:vox2_plains}
+    scale4: flat
+    scale1: flat

@@ -24,7 +24,7 @@ public:
     constexpr const GeneratorDefinition* generator(void) const;
 
     constexpr void* generator_state(void) const;
-    constexpr void* biome_source_state(void) const;
+    constexpr const BiomeSourceState* biome_source_state(void) const;
 
     const CachedEntropy& sample_entropy(const ChunkPosXZ& pos);
     std::uint64_t entropy_at(const BlockPosXZ& pos);
@@ -98,9 +98,15 @@ constexpr void* ServerWorld::generator_state(void) const
     return m_server_definition->generator_state.get();
 }
 
-constexpr void* ServerWorld::biome_source_state(void) const
+constexpr const BiomeSourceState* ServerWorld::biome_source_state(void) const
 {
-    return m_server_definition->biome_source_state.get();
+    auto& state = m_server_definition->biome_source_state;
+
+    if(state.has_value()) {
+        return &state.value();
+    }
+
+    return nullptr;
 }
 
 inline WorldColumns& ServerWorld::columns(void)

@@ -7,7 +7,7 @@
 
 #include "shared/world/world_definition.hh"
 
-#include "server/world/biome_source_map.hh"
+#include "server/world/biome_source.hh"
 #include "server/world/generator_map.hh"
 
 constexpr static std::size_t COLOR_COMPONENTS = 3;
@@ -368,27 +368,12 @@ static bool parse_biome_source(ServerWorldDefinition* result, ryml::ConstNodeRef
     }
 
     auto source_where = join_path(where, "biome_source");
-    auto type = parse_string(source, source_where, "type");
+    auto state = biome_source::create_state(source, source_where);
 
-    if(!type.has_value()) {
-        msg::log_error("{}: biome_source needs a type; the world is skipped", source_where);
+    if(!state.has_value()) {
         return false;
     }
 
-    auto definition = biome_source_map::find(type.value());
-
-    if(definition == nullptr) {
-        msg::log_error("{}: unknown biome source {}; the world is skipped", source_where, type.value());
-        return false;
-    }
-
-    auto state = definition->create_state(source, *result, source_where);
-
-    if(state == nullptr) {
-        return false;
-    }
-
-    result->biome_source = definition;
     result->biome_source_state = std::move(state);
 
     return true;

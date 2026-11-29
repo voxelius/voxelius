@@ -2,13 +2,13 @@
 #define C7F0995D_4FEF_4188_91F0_E5AAF2323143
 
 #include "shared/constant.hh"
-
 #include "shared/coord.hh"
 #include "shared/world/biome.hh"
 #include "shared/world/biome_slice.hh"
 
+#include "server/world/layer_op.hh"
+
 class ServerWorld;
-struct WorldDefinition;
 
 constexpr static int BIOME_CELL_SIZE = 4;
 constexpr static int BIOME_CELL_BORDER = 3;
@@ -25,10 +25,19 @@ struct BiomeChunk final {
     BiomeCells cells;
 };
 
-template<typename T>
-struct BiomeSource final {
-    static std::shared_ptr<void> create_state(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where);
-    static void fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& out);
+struct BiomeSourceState final {
+    LayeredStack stack;
+    std::uint64_t seed_salt { 0 };
 };
+
+namespace biome_source
+{
+std::optional<BiomeSourceState> create_state(ryml::ConstNodeRef settings, std::string_view where);
+} // namespace biome_source
+
+namespace biome_source
+{
+void fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& out);
+} // namespace biome_source
 
 #endif /* C7F0995D_4FEF_4188_91F0_E5AAF2323143 */

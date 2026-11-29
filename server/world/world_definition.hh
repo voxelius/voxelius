@@ -5,7 +5,8 @@
 
 #include "shared/world/world_definition.hh"
 
-struct BiomeSourceDefinition;
+#include "server/world/biome_source.hh"
+
 struct GeneratorDefinition;
 
 struct ServerWorldDefinition final : WorldDefinition {
@@ -14,8 +15,7 @@ struct ServerWorldDefinition final : WorldDefinition {
     const GeneratorDefinition* generator { nullptr };
     std::shared_ptr<void> generator_state;
 
-    const BiomeSourceDefinition* biome_source { nullptr };
-    std::shared_ptr<void> biome_source_state;
+    std::optional<BiomeSourceState> biome_source_state;
 
     std::vector<Identifier> weather_names;
 
