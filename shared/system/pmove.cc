@@ -18,7 +18,7 @@
 #include "shared/world/world.hh"
 
 constexpr static float PMOVE_EPS = 1.0e-6f;
-constexpr static float FLY_SPEED = 16.0f;
+constexpr static float FLY_SPEED = 64.0f;
 constexpr static float FLY_ACCEL_H = 64.0f;
 constexpr static float FLY_ACCEL_V = 96.0f;
 
