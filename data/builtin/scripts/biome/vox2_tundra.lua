@@ -2,7 +2,6 @@ biomes.add("vox2_tundra", {
   temperature = 6,
   humidity = 50,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

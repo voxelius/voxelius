@@ -14,6 +14,7 @@
 #include "shared/utils/coord.hh"
 #include "shared/world/biome_registry.hh"
 #include "shared/world/block_registry.hh"
+#include "shared/world/column.hh"
 #include "shared/world/light_storage.hh"
 #include "shared/world/precip.hh"
 #include "shared/world/precip_registry.hh"
@@ -233,7 +234,7 @@ static std::array<char, 24> height_string(BlockPos::value_type value)
 {
     auto text = std::array<char, 24> {};
 
-    if(value == HEIGHTMAP_UNSET) {
+    if(value == Column::UNSET) {
         std::snprintf(text.data(), text.size(), "unset");
         return text;
     }

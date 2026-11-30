@@ -2,7 +2,6 @@ biomes.add("vox2_savanna", {
   temperature = 26,
   humidity = 25,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

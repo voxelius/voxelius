@@ -12,6 +12,7 @@ public:
     void purge(void);
 
     void insert(const ChunkPosXZ& pos, BiomeSlice biomes);
+    void erase(const ChunkPosXZ& pos);
     void attach(entt::registry& registry, entt::entity entity, const ChunkPos& pos);
 
     bool has(const ChunkPosXZ& pos) const;

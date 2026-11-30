@@ -2,7 +2,7 @@
 #define C4F8A1D6_7E2B_4A90_B3C5_9D1E6F2A8B47
 
 #include "shared/world/biome_slice.hh"
-#include "shared/world/heightmap.hh"
+#include "shared/world/column.hh"
 
 #include "server/world/zcol_file.hh"
 
@@ -40,9 +40,11 @@ public:
     void save(void);
 
     void flush(void);
+    void erase(const ChunkPosXZ& cpos);
 
     const Chunk& get(const ChunkPosXZ& cpos);
     const Column* find(const BlockPosXZ& bpos) const;
+    std::size_t size(void) const;
 
     void touch(const BlockPos& bpos);
 

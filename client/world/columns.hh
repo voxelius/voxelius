@@ -2,7 +2,7 @@
 #define F2B6C9D4_1A7E_4E83_9B5D_3C8F0A6E2D71
 
 #include "shared/coord.hh"
-#include "shared/world/heightmap.hh"
+#include "shared/world/column.hh"
 
 namespace columns
 {

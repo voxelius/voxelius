@@ -6,6 +6,7 @@
 
 #include "server/constant.hh"
 #include "server/world/biome_source.hh"
+#include "server/world/column_cache.hh"
 #include "server/world/columns.hh"
 #include "server/world/placement_rule.hh"
 #include "server/world/world_definition.hh"
@@ -19,20 +20,32 @@ public:
         std::vector<FeatureInstance> data;
     };
 
+    struct CacheSizes final {
+        std::size_t columns { 0 };
+        std::size_t biomes { 0 };
+        std::size_t entropy { 0 };
+        std::size_t scatter { 0 };
+        std::size_t world_columns { 0 };
+    };
+
     explicit ServerWorld(std::shared_ptr<const ServerWorldDefinition> definition);
 
     constexpr const GeneratorDefinition* generator(void) const;
 
     constexpr void* generator_state(void) const;
     constexpr const BiomeSourceState* biome_source_state(void) const;
+    constexpr ColumnCache& column_cache(void);
 
-    const CachedEntropy& sample_entropy(const ChunkPosXZ& pos);
+    std::shared_ptr<const CachedEntropy> sample_entropy(const ChunkPosXZ& pos);
     std::uint64_t entropy_at(const BlockPosXZ& pos);
 
     biome_id_type biome_at(const BlockPosXZ& pos);
-    const BiomeChunk& sample_biomes(const ChunkPosXZ& pos);
+    std::shared_ptr<const BiomeChunk> sample_biomes(const ChunkPosXZ& pos);
 
     std::shared_ptr<ScatterEntry> scatter_entry(const ChunkPosXZ& pos);
+
+    void evict_column(const ChunkPosXZ& pos);
+    CacheSizes cache_sizes(void) const;
 
     void commit_placements(BlockStorage& storage, const ChunkPos& cpos);
     void commit_placements(BlockStorage& storage, const ChunkPos& cpos, std::span<const FeatureInstance> instances);
@@ -68,7 +81,7 @@ private:
 
     std::shared_ptr<ScatterEntry> find_scatter(const ChunkPosXZ& pos) const;
 
-    const std::vector<FeatureInstance>& collect_placements(const ChunkPosXZ& pos);
+    std::shared_ptr<const ScatterEntry> collect_placements(const ChunkPosXZ& pos);
 
     std::shared_ptr<const ServerWorldDefinition> m_server_definition;
 
@@ -85,6 +98,7 @@ private:
     std::vector<std::unique_ptr<PlacementRule>> m_placement_rules;
     std::size_t m_placement_extent { 0 };
 
+    ColumnCache m_column_cache;
     WorldColumns m_columns;
 };
 
@@ -107,6 +121,11 @@ constexpr const BiomeSourceState* ServerWorld::biome_source_state(void) const
     }
 
     return nullptr;
+}
+
+constexpr ColumnCache& ServerWorld::column_cache(void)
+{
+    return m_column_cache;
 }
 
 inline WorldColumns& ServerWorld::columns(void)

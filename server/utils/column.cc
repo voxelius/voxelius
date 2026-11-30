@@ -1,15 +1,13 @@
 #include "server/pch.hh"
 
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 
 #include "core/utils/modulo.hh"
-
-#include "shared/world/world.hh"
 
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
 
-utils::HeightmapView::HeightmapView(ServerWorld* world, const BlockAlignedBoxXZ& bounds) : m_world(world)
+utils::ColumnView::ColumnView(ServerWorld* world, const BlockAlignedBoxXZ& bounds) : m_world(world)
 {
     auto min_x = static_cast<ChunkPosXZ::value_type>(bounds.min().x() >> constant::CHUNK_SIZE_LOG2);
     auto max_x = static_cast<ChunkPosXZ::value_type>(bounds.max().x() >> constant::CHUNK_SIZE_LOG2);
@@ -27,13 +25,13 @@ utils::HeightmapView::HeightmapView(ServerWorld* world, const BlockAlignedBoxXZ&
             pos[1] = cz;
 
             m_positions[m_count] = pos;
-            m_slices[m_count] = &heightmap_probe(m_world, pos);
+            m_slices[m_count] = column_probe(m_world, pos);
             m_count += 1;
         }
     }
 }
 
-const Column& utils::HeightmapView::at(BlockPos::value_type x, BlockPos::value_type z) const
+Column utils::ColumnView::at(BlockPos::value_type x, BlockPos::value_type z) const
 {
     ChunkPosXZ cpos;
     cpos[0] = static_cast<ChunkPosXZ::value_type>(x >> constant::CHUNK_SIZE_LOG2);
@@ -47,7 +45,7 @@ const Column& utils::HeightmapView::at(BlockPos::value_type x, BlockPos::value_t
 
     for(std::size_t i = 0; i < m_count; i += 1) {
         if(m_positions[i] == cpos) {
-            return m_slices[i]->at(index);
+            return m_slices[i]->columns.at(index);
         }
     }
 
@@ -55,25 +53,25 @@ const Column& utils::HeightmapView::at(BlockPos::value_type x, BlockPos::value_t
     pos[0] = x;
     pos[1] = z;
 
-    return heightmap_probe_slow(m_world, pos);
+    return column_probe_slow(m_world, pos);
 }
 
-const ColumnSlice& utils::heightmap_probe(ServerWorld* world, const ChunkPosXZ& pos)
+std::shared_ptr<const ColumnData> utils::column_probe(ServerWorld* world, const ChunkPosXZ& pos)
 {
     auto generator = world->generator();
-    auto& heightmap = world->heightmap();
-    auto entry = heightmap.get_or_create(pos);
+    auto& cache = world->column_cache();
+    auto entry = cache.get_or_create(pos);
 
     assert(generator);
 
     std::call_once(entry->init_flag, [pos, entry, world, generator] {
-        entry->data = generator->sample_heightmap(world, pos);
+        generator->sample_column(world, pos, entry->data);
     });
 
-    return entry->data;
+    return std::shared_ptr<const ColumnData>(entry, &entry->data);
 }
 
-const Column& utils::heightmap_probe_slow(ServerWorld* world, const BlockPosXZ& pos)
+Column utils::column_probe_slow(ServerWorld* world, const BlockPosXZ& pos)
 {
     ChunkPosXZ cpos;
     cpos[0] = static_cast<ChunkPosXZ::value_type>(pos[0] >> constant::CHUNK_SIZE_LOG2);
@@ -84,6 +82,6 @@ const Column& utils::heightmap_probe_slow(ServerWorld* world, const BlockPosXZ& 
     lpos[1] = static_cast<LocalPosXZ::value_type>(mod_signed<BlockPosXZ::value_type>(pos[1], constant::CHUNK_SIZE));
 
     auto index = static_cast<std::size_t>(lpos[0] + lpos[1] * constant::CHUNK_SIZE);
-    auto& slice = heightmap_probe(world, cpos);
-    return slice[index];
+    auto data = column_probe(world, cpos);
+    return data->columns[index];
 }

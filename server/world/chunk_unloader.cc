@@ -39,6 +39,7 @@ void chunk_unloader::fixed_update_late(void)
 
     for(const auto& world : universe::worlds()) {
         auto& registry = world->registry();
+        auto unloaded_columns = vx::hash_set<ChunkPosXZ>();
 
         boxes.clear();
 
@@ -105,6 +106,18 @@ void chunk_unloader::fixed_update_late(void)
 
             chunk_loader::save(world, pos);
             world->remove_chunk(pos);
+
+            unloaded_columns.emplace(ChunkPosXZ(pos.x(), pos.z()));
+        }
+
+        auto remaining = chunk_registry.view<ChunkComponent>();
+
+        for(const auto [entity, component] : remaining.each()) {
+            unloaded_columns.erase(ChunkPosXZ(component.position.x(), component.position.z()));
+        }
+
+        for(const auto& cpos : unloaded_columns) {
+            world->evict_column(cpos);
         }
     }
 }

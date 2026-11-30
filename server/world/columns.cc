@@ -11,7 +11,7 @@
 #include "shared/world/world.hh"
 
 #include "server/constant.hh"
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/world/world.hh"
 #include "server/world/zcol_file.hh"
 
@@ -201,7 +201,8 @@ WorldColumns::Chunk& WorldColumns::ensure(const ChunkPosXZ& cpos)
 
     if(!read(cpos, chunk)) {
         // The probe must not run on the main thread; the load and the generation tasks fill the map first
-        chunk.columns = utils::heightmap_probe(m_world, cpos);
+        auto data = utils::column_probe(m_world, cpos);
+        chunk.columns = data->columns;
         chunk.biomes = m_world->biomes(cpos);
         chunk.dirty = true;
     }
@@ -225,6 +226,38 @@ const Column* WorldColumns::find(const BlockPosXZ& bpos) const
     auto lpos = utils::to_local_xz(bpos);
     auto index = utils::to_index_xz(lpos);
     return &it->second.columns[index];
+}
+
+std::size_t WorldColumns::size(void) const
+{
+    return m_chunks.size();
+}
+
+void WorldColumns::erase(const ChunkPosXZ& cpos)
+{
+    auto it = m_chunks.find(cpos);
+
+    if(it == m_chunks.cend()) {
+        return;
+    }
+
+    if(it->second.dirty) {
+        write(cpos, it->second);
+        it->second.dirty = false;
+    }
+
+    m_dirty.erase(cpos);
+
+    for(auto update = m_updates.begin(); update != m_updates.end();) {
+        if(utils::to_chunk_xz(update->first) == cpos) {
+            update = m_updates.erase(update);
+        }
+        else {
+            update = std::next(update);
+        }
+    }
+
+    m_chunks.erase(it);
 }
 
 void WorldColumns::touch(const BlockPos& bpos)

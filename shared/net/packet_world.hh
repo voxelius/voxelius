@@ -5,7 +5,7 @@
 #include "shared/net/packet.hh"
 #include "shared/world/biome_slice.hh"
 #include "shared/world/block_storage.hh"
-#include "shared/world/heightmap.hh"
+#include "shared/world/column.hh"
 #include "shared/world/light_storage.hh"
 #include "shared/world/weather.hh"
 #include "shared/world/world_visuals.hh"

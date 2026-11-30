@@ -52,6 +52,12 @@ void LayerOp<RiverOp>::evaluate(const LayerContext& context, std::int64_t x, std
     cell = edge ? 1 : 0;
 }
 
+template<>
+std::uint8_t LayerOp<RiverOp>::output(std::uint8_t input)
+{
+    return LAYER_DOMAIN_CLASS;
+}
+
 void RiverOp::register_layer_op(void)
 {
     layer_op_map::add<RiverOp>("river");

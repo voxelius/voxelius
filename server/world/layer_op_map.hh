@@ -31,6 +31,10 @@ void layer_op_map::add(std::string_view name, int ratio, int border, bool root, 
     definition.parse.connect<&LayerOp<T>::parse>();
     definition.evaluate.connect<&LayerOp<T>::evaluate>();
 
+    if constexpr(requires { &LayerOp<T>::output; }) {
+        definition.output.connect<&LayerOp<T>::output>();
+    }
+
     detail::add(definition);
 }
 

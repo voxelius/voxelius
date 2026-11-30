@@ -78,6 +78,13 @@ void BiomeMap::insert(const ChunkPosXZ& pos, BiomeSlice biomes)
     it->second.initialized = true;
 }
 
+void BiomeMap::erase(const ChunkPosXZ& pos)
+{
+    std::scoped_lock lock(m_mutex);
+
+    m_slices.erase(pos);
+}
+
 biome_id_type BiomeMap::get_slow(const BlockPos& pos) const
 {
     auto bpos_xz = BlockPosXZ(pos.x(), pos.z());

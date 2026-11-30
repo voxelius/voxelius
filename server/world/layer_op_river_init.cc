@@ -27,6 +27,12 @@ void LayerOp<RiverInitOp>::evaluate(const LayerContext& context, std::int64_t x,
     }
 }
 
+template<>
+std::uint8_t LayerOp<RiverInitOp>::output(std::uint8_t input)
+{
+    return LAYER_DOMAIN_CLASS;
+}
+
 void RiverInitOp::register_layer_op(void)
 {
     layer_op_map::add<RiverInitOp>("river_init");

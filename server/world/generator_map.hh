@@ -4,10 +4,11 @@
 #include "server/world/generator.hh"
 
 struct GeneratorDefinition final {
-    std::shared_ptr<void> (*create_state)(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where);
-    ColumnSlice (*sample_heightmap)(ServerWorld* world, const ChunkPosXZ& pos);
-    bool (*generate_blocks)(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes);
-    block_id_type (*surface_block)(ServerWorld* world, const BlockPosXZ& pos, const Column& column);
+    entt::delegate<std::shared_ptr<void>(ryml::ConstNodeRef settings, const WorldDefinition& def, std::string_view where)> create_state;
+    entt::delegate<void(ServerWorld* world, const ChunkPosXZ& pos, ColumnData& out)> sample_column;
+    entt::delegate<bool(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks)> generate_blocks;
+    entt::delegate<block_id_type(ServerWorld* world, const BlockPosXZ& pos)> surface_block;
+    entt::delegate<void(ServerWorld* world, const ChunkPosXZ& pos)> evict_column;
 };
 
 namespace generator_map::detail
@@ -30,10 +31,14 @@ template<typename T>
 void generator_map::add(std::string_view name)
 {
     GeneratorDefinition definition {};
-    definition.create_state = &Generator<T>::create_state;
-    definition.sample_heightmap = &Generator<T>::sample_heightmap;
-    definition.generate_blocks = &Generator<T>::generate_blocks;
-    definition.surface_block = &Generator<T>::surface_block;
+    definition.create_state.connect<&Generator<T>::create_state>();
+    definition.sample_column.connect<&Generator<T>::sample_column>();
+    definition.generate_blocks.connect<&Generator<T>::generate_blocks>();
+    definition.surface_block.connect<&Generator<T>::surface_block>();
+
+    if constexpr(requires { &Generator<T>::evict_column; }) {
+        definition.evict_column.connect<&Generator<T>::evict_column>();
+    }
 
     detail::add(name, definition);
 }

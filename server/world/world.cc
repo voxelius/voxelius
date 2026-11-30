@@ -12,13 +12,11 @@
 #include "shared/world/block_storage.hh"
 #include "shared/world/world_scope.hh"
 
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/utils/rotate.hh"
 #include "server/world/biome_source.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/placement_scatter.hh"
-
-static const std::vector<FeatureInstance> s_empty_placements;
 
 static void generate_entropy(std::uint64_t seed, const ChunkPosXZ& pos, CachedEntropy& data)
 {
@@ -71,7 +69,7 @@ static void commit_instance(ServerWorld* world, BlockStorage& storage, const Chu
     columns.max()[0] = instance.origin.x() + bounds.max().x();
     columns.max()[1] = instance.origin.z() + bounds.max().z();
 
-    utils::HeightmapView view(world, columns);
+    utils::ColumnView view(world, columns);
 
     for(auto& part : instance.feature->parts) {
         auto offset = utils::rotate_offset(part.offset, instance.facing);
@@ -84,7 +82,7 @@ static void commit_instance(ServerWorld* world, BlockStorage& storage, const Chu
         if(part.soft) {
             auto part_x = bpos.x();
             auto part_z = bpos.z();
-            auto& column = view.at(part_x, part_z);
+            auto column = view.at(part_x, part_z);
 
             if(!column.is_valid() || bpos.y() <= column.surface_y) {
                 continue;
@@ -111,7 +109,7 @@ ServerWorld::ServerWorld(std::shared_ptr<const ServerWorldDefinition> definition
     connect_column_lookup<&WorldColumns::find>(m_columns);
 }
 
-const CachedEntropy& ServerWorld::sample_entropy(const ChunkPosXZ& pos)
+std::shared_ptr<const CachedEntropy> ServerWorld::sample_entropy(const ChunkPosXZ& pos)
 {
     auto entry = get_entropy_entry(pos);
 
@@ -119,7 +117,7 @@ const CachedEntropy& ServerWorld::sample_entropy(const ChunkPosXZ& pos)
         generate_entropy(m_entropy_seed, pos, entry->data);
     });
 
-    return entry->data;
+    return std::shared_ptr<const CachedEntropy>(entry, &entry->data);
 }
 
 std::uint64_t ServerWorld::entropy_at(const BlockPosXZ& pos)
@@ -128,14 +126,14 @@ std::uint64_t ServerWorld::entropy_at(const BlockPosXZ& pos)
     cpos[0] = static_cast<ChunkPosXZ::value_type>(pos[0] >> constant::CHUNK_SIZE_LOG2);
     cpos[1] = static_cast<ChunkPosXZ::value_type>(pos[1] >> constant::CHUNK_SIZE_LOG2);
 
-    auto& entropy = sample_entropy(cpos);
+    auto entropy = sample_entropy(cpos);
 
     auto lx = static_cast<std::size_t>(pos[0] & (constant::CHUNK_SIZE - 1));
     auto lz = static_cast<std::size_t>(pos[1] & (constant::CHUNK_SIZE - 1));
 
     auto index = lx + lz * constant::CHUNK_SIZE;
 
-    return entropy[index];
+    return (*entropy)[index];
 }
 
 biome_id_type ServerWorld::biome_at(const BlockPosXZ& pos)
@@ -144,17 +142,17 @@ biome_id_type ServerWorld::biome_at(const BlockPosXZ& pos)
     cpos[0] = static_cast<ChunkPosXZ::value_type>(pos[0] >> constant::CHUNK_SIZE_LOG2);
     cpos[1] = static_cast<ChunkPosXZ::value_type>(pos[1] >> constant::CHUNK_SIZE_LOG2);
 
-    auto& chunk = sample_biomes(cpos);
+    auto chunk = sample_biomes(cpos);
 
     auto lx = static_cast<std::size_t>(pos[0] & (constant::CHUNK_SIZE - 1));
     auto lz = static_cast<std::size_t>(pos[1] & (constant::CHUNK_SIZE - 1));
 
     auto index = lx + lz * constant::CHUNK_SIZE;
 
-    return chunk.blocks[index];
+    return chunk->blocks[index];
 }
 
-const BiomeChunk& ServerWorld::sample_biomes(const ChunkPosXZ& pos)
+std::shared_ptr<const BiomeChunk> ServerWorld::sample_biomes(const ChunkPosXZ& pos)
 {
     auto entry = get_biome_entry(pos);
 
@@ -162,7 +160,7 @@ const BiomeChunk& ServerWorld::sample_biomes(const ChunkPosXZ& pos)
         biome_source::fill(this, pos, entry->data);
     });
 
-    return entry->data;
+    return std::shared_ptr<const BiomeChunk>(entry, &entry->data);
 }
 
 std::shared_ptr<ServerWorld::ScatterEntry> ServerWorld::scatter_entry(const ChunkPosXZ& pos)
@@ -187,17 +185,20 @@ std::shared_ptr<ServerWorld::ScatterEntry> ServerWorld::scatter_entry(const Chun
 
 void ServerWorld::commit_placements(BlockStorage& storage, const ChunkPos& cpos)
 {
-    if(m_server_definition->decorations) {
-        thread_local std::vector<FeatureInstance> candidates;
+    thread_local std::vector<FeatureInstance> candidates;
 
-        candidates.clear();
+    candidates.clear();
 
-        auto cpos_xz = ChunkPosXZ(cpos.x(), cpos.z());
-        auto& cached = collect_placements(cpos_xz);
-        candidates.insert(candidates.end(), cached.cbegin(), cached.cend());
+    auto cpos_xz = ChunkPosXZ(cpos.x(), cpos.z());
+    auto cached = collect_placements(cpos_xz);
 
-        commit_placements(storage, cpos, candidates);
+    if(cached == nullptr) {
+        return;
     }
+
+    candidates.insert(candidates.end(), cached->data.cbegin(), cached->data.cend());
+
+    commit_placements(storage, cpos, candidates);
 }
 
 void ServerWorld::commit_placements(BlockStorage& storage, const ChunkPos& cpos, std::span<const FeatureInstance> instances)
@@ -323,27 +324,65 @@ std::shared_ptr<ServerWorld::ScatterEntry> ServerWorld::find_scatter(const Chunk
     return it->second;
 }
 
-const std::vector<FeatureInstance>& ServerWorld::collect_placements(const ChunkPosXZ& pos)
+std::shared_ptr<const ServerWorld::ScatterEntry> ServerWorld::collect_placements(const ChunkPosXZ& pos)
 {
-    if(m_server_definition->decorations) {
-        auto entry = scatter_entry(pos);
-
-        std::call_once(entry->init_flag, [this, pos, entry] {
-            PlacementContext context {};
-            context.world = this;
-            context.position = ChunkPos(pos.x(), 0, pos.y());
-            context.storage = nullptr;
-            context.max_extent = m_placement_extent;
-
-            for(auto& rule : m_placement_rules) {
-                rule->collect(context.position, context, entry->data);
-            }
-        });
-
-        return entry->data;
+    if(!m_server_definition->decorations) {
+        return nullptr;
     }
 
-    return s_empty_placements;
+    auto entry = scatter_entry(pos);
+
+    std::call_once(entry->init_flag, [this, pos, entry] {
+        PlacementContext context {};
+        context.world = this;
+        context.position = ChunkPos(pos.x(), 0, pos.y());
+        context.storage = nullptr;
+        context.max_extent = m_placement_extent;
+
+        for(auto& rule : m_placement_rules) {
+            rule->collect(context.position, context, entry->data);
+        }
+    });
+
+    return entry;
+}
+
+void ServerWorld::evict_column(const ChunkPosXZ& pos)
+{
+    if(auto generator = this->generator()) {
+        if(generator->evict_column) {
+            generator->evict_column(this, pos);
+        }
+    }
+
+    m_column_cache.erase(pos);
+    erase_biomes(pos);
+    m_columns.erase(pos);
+
+    std::scoped_lock lock(m_biome_mutex, m_entropy_mutex, m_scatter_mutex);
+
+    m_biome_cache.erase(pos);
+    m_entropy_cache.erase(pos);
+    m_scatter_cache.erase(pos);
+}
+
+ServerWorld::CacheSizes ServerWorld::cache_sizes(void) const
+{
+    CacheSizes sizes;
+    sizes.columns = m_column_cache.size();
+    sizes.world_columns = m_columns.size();
+
+    std::shared_lock biome_lock(m_biome_mutex, std::defer_lock);
+    std::shared_lock entropy_lock(m_entropy_mutex, std::defer_lock);
+    std::shared_lock scatter_lock(m_scatter_mutex, std::defer_lock);
+
+    std::lock(biome_lock, entropy_lock, scatter_lock);
+
+    sizes.biomes = m_biome_cache.size();
+    sizes.entropy = m_entropy_cache.size();
+    sizes.scatter = m_scatter_cache.size();
+
+    return sizes;
 }
 
 void ServerWorld::schedule(const ChunkPos& cpos, const LocalPos& lpos, std::uint64_t deadline, block_tick_source source)

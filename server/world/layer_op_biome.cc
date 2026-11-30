@@ -32,6 +32,18 @@ void LayerOp<BiomeOp>::evaluate(const LayerContext& context, std::int64_t x, std
     cell = static_cast<std::int32_t>(table.values[index]);
 }
 
+template<>
+std::uint8_t LayerOp<BiomeOp>::output(std::uint8_t input)
+{
+    auto result = static_cast<std::uint8_t>(input & LAYER_DOMAIN_MARKERS);
+
+    if(input & (LAYER_DOMAIN_CLASS | LAYER_DOMAIN_BIOME)) {
+        result |= LAYER_DOMAIN_BIOME;
+    }
+
+    return result;
+}
+
 void BiomeOp::register_layer_op(void)
 {
     layer_op_map::add<BiomeOp>("biome");

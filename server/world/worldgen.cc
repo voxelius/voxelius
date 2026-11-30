@@ -19,7 +19,7 @@
 
 #include "server/net/sessions.hh"
 #include "server/universe.hh"
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
 
@@ -97,23 +97,25 @@ static cvar::status cmd_worldgen_probe(const cvar::Context&, std::span<const std
         auto chunk_x = static_cast<ChunkPos::value_type>(cell_x + index);
         auto chunk_z = static_cast<ChunkPos::value_type>(cell_z);
         auto cpos_xz = ChunkPosXZ(chunk_x, chunk_z);
-        auto& chunk = world->sample_biomes(cpos_xz);
-        auto& biomes = chunk.blocks;
-        auto& columns = utils::heightmap_probe(world.get(), cpos_xz);
+
+        auto chunk = world->sample_biomes(cpos_xz);
+        auto& biomes = chunk->blocks;
+
+        auto data = utils::column_probe(world.get(), cpos_xz);
+        auto& columns = data->columns;
 
         biome_hash = utils::crc64(std::span<const biome_id_type>(biomes), biome_hash);
-        cell_hash = utils::crc64(std::span<const biome_id_type>(chunk.cells), cell_hash);
+        cell_hash = utils::crc64(std::span<const biome_id_type>(chunk->cells), cell_hash);
         column_hash = utils::crc64(std::span<const Column>(columns), column_hash);
 
         for(auto section = min_section; section <= max_section; section += 1) {
             auto section_pos = static_cast<ChunkPos::value_type>(section);
             auto cpos = ChunkPos(chunk_x, section_pos, chunk_z);
-            auto biomes_copy = biomes;
 
             BlockStorage blocks;
             blocks.fill(BLOCK_ID_NULL);
 
-            if(!generator->generate_blocks(world.get(), cpos, blocks, biomes_copy)) {
+            if(!generator->generate_blocks(world.get(), cpos, blocks)) {
                 continue;
             }
 
@@ -233,7 +235,7 @@ static cvar::status cmd_worldgen_find(const cvar::Context&, std::span<const std:
         return cvar::status::OK;
     }
 
-    auto& column = utils::heightmap_probe_slow(world.get(), found->position);
+    auto column = utils::column_probe_slow(world.get(), found->position);
     msg::log_info("worldgen_find: {} at block x={} z={} surface={} liquid={} distance={}", args[1], found->position.x(),
         found->position.y(), column.surface_y, column.liquid_y, found->distance);
 
@@ -288,7 +290,7 @@ static cvar::status cmd_worldgen_tp(const cvar::Context& ctx, std::span<const st
     }
 
     auto xz = found->position;
-    auto& column = utils::heightmap_probe_slow(world.get(), xz);
+    auto column = utils::column_probe_slow(world.get(), xz);
     auto y = column.surface_y;
 
     if(column.liquid_y != Column::UNSET) {
@@ -353,9 +355,8 @@ static cvar::status cmd_worldgen_holes(const cvar::Context&, std::span<const std
         for(auto dx = -radius; dx <= radius; dx += 1) {
             auto cpos_xz = ChunkPosXZ(static_cast<ChunkPosXZ::value_type>(center_x + dx),
                 static_cast<ChunkPosXZ::value_type>(center_z + dz));
-            auto& chunk = world->sample_biomes(cpos_xz);
-            auto& biomes = chunk.blocks;
-            auto& columns = utils::heightmap_probe(world.get(), cpos_xz);
+            auto data = utils::column_probe(world.get(), cpos_xz);
+            auto& columns = data->columns;
             std::vector<bool> needed(section_count, false);
 
             for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
@@ -377,11 +378,10 @@ static cvar::status cmd_worldgen_holes(const cvar::Context&, std::span<const std
                 auto section = static_cast<ChunkPos::value_type>(min_section + static_cast<ChunkPos::value_type>(section_index));
                 auto cpos = ChunkPos(static_cast<ChunkPos::value_type>(center_x + dx), section,
                     static_cast<ChunkPos::value_type>(center_z + dz));
-                auto biomes_copy = biomes;
                 BlockStorage blocks;
                 blocks.fill(BLOCK_ID_NULL);
 
-                if(!generator->generate_blocks(world.get(), cpos, blocks, biomes_copy)) {
+                if(!generator->generate_blocks(world.get(), cpos, blocks)) {
                     continue;
                 }
 
@@ -515,24 +515,30 @@ static cvar::status cmd_worldgen_map(const cvar::Context&, std::span<const std::
     for(auto z = 0; z < chunks; ++z) {
         for(auto x = 0; x < chunks; ++x) {
             auto cpos_xz = ChunkPosXZ(static_cast<ChunkPosXZ::value_type>(chunk_x + x), static_cast<ChunkPosXZ::value_type>(chunk_z + z));
-            auto& chunk = world->sample_biomes(cpos_xz);
-            auto columns = water_overlay ? &utils::heightmap_probe(world.get(), cpos_xz) : nullptr;
+            auto chunk = world->sample_biomes(cpos_xz);
+            std::shared_ptr<const ColumnData> data;
+            const ColumnSlice* columns = nullptr;
+
+            if(water_overlay) {
+                data = utils::column_probe(world.get(), cpos_xz);
+                columns = &data->columns;
+            }
 
             for(auto lz = 0; lz < pixels_per_chunk; lz += 1) {
                 for(auto lx = 0; lx < pixels_per_chunk; lx += 1) {
-                    auto biome = BLOCK_ID_NULL;
+                    auto biome = BIOME_ID_NULL;
                     auto block_x = lx;
 
                     if(map_scale == 4) {
                         auto cell_x = BIOME_CELL_BORDER + lx;
                         auto cell_z = BIOME_CELL_BORDER + lz;
                         auto cell_index = static_cast<std::size_t>(cell_z) * BIOME_CELL_GRID + static_cast<std::size_t>(cell_x);
-                        biome = chunk.cells[cell_index];
+                        biome = chunk->cells[cell_index];
                         block_x = lx * BIOME_CELL_SIZE + BIOME_CELL_SIZE / 2;
                     }
                     else {
                         auto block_index = static_cast<std::size_t>(lz) * constant::CHUNK_SIZE + static_cast<std::size_t>(lx);
-                        biome = chunk.blocks[block_index];
+                        biome = chunk->blocks[block_index];
                     }
 
                     auto block_z = lz;
@@ -602,6 +608,27 @@ static cvar::status cmd_worldgen_map(const cvar::Context&, std::span<const std::
     return cvar::status::OK;
 }
 
+static cvar::status cmd_worldgen_cache(const cvar::Context&, std::span<const std::string_view> args)
+{
+    if(args.empty()) {
+        msg::log_warning("usage: worldgen_cache <world>");
+        return cvar::status::ARGUMENT;
+    }
+
+    auto world = universe::find(args[0]);
+
+    if(world == nullptr) {
+        msg::log_warning("worldgen_cache: unknown world {}", args[0]);
+        return cvar::status::ARGUMENT;
+    }
+
+    auto sizes = world->cache_sizes();
+    msg::log_info("worldgen_cache world={} columns={} biomes={} entropy={} scatter={} world_columns={}", args[0], sizes.columns,
+        sizes.biomes, sizes.entropy, sizes.scatter, sizes.world_columns);
+
+    return cvar::status::OK;
+}
+
 WorldgenTask::WorldgenTask(std::shared_ptr<World> world, const ChunkPos& pos) : m_world(std::move(world)), m_pos(pos)
 {
     m_blocks.fill(BLOCK_ID_NULL);
@@ -625,17 +652,13 @@ void WorldgenTask::process(void)
     }
 
     auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
-    auto& chunk = world->sample_biomes(cpos_xz);
-    auto biomes = std::make_unique<BiomeSlice>(chunk.blocks);
+    auto chunk = world->sample_biomes(cpos_xz);
+    auto biomes = std::make_unique<BiomeSlice>(chunk->blocks);
 
-    if(!generator->generate_blocks(world.get(), m_pos, m_blocks, *biomes)) {
+    if(!generator->generate_blocks(world.get(), m_pos, m_blocks)) {
         status.store(task_status::CANCELLED, std::memory_order_release);
         return;
     }
-
-    // The height map is shared by every Y chunk of
-    // a column, so the first one to generate warms it
-    utils::heightmap_probe(world.get(), cpos_xz);
 
     world->commit_placements(m_blocks, m_pos);
 
@@ -686,11 +709,16 @@ void worldgen::init(void)
     auto& worldgen_map_binding = cvar::bind_cmd("worldgen_map");
     worldgen_map_binding.set_help("Write a PPM map of biome cells");
     worldgen_map_binding.connect<&cmd_worldgen_map>();
+
+    auto& worldgen_cache_binding = cvar::bind_cmd("worldgen_cache");
+    worldgen_cache_binding.set_help("Report the sizes of the world generation caches");
+    worldgen_cache_binding.set_flags(FCVAR_RECALL | FCVAR_ADMIN);
+    worldgen_cache_binding.connect<&cmd_worldgen_cache>();
 }
 
 void worldgen::shutdown(void)
 {
-    // Pending generators still touch feature rules, noise caches and the heightmap.
+    // Pending generators still touch feature rules, noise caches and the column cache.
     // Drain them before any of that is destroyed, otherwise a worker can outlive the
     // teardown and keep feature handles alive (or use the destroyed state outright)
     threading::wait();

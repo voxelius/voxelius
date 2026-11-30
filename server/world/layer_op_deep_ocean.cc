@@ -47,6 +47,16 @@ void LayerOp<DeepOceanOp>::evaluate(const LayerContext& context, std::int64_t x,
     cell = deep ? LAYERED_DEEP_OCEAN : LAYERED_OCEAN;
 }
 
+template<>
+std::uint8_t LayerOp<DeepOceanOp>::output(std::uint8_t input)
+{
+    if(0 == (input & LAYER_DOMAIN_OCEAN)) {
+        return input;
+    }
+
+    return input | LAYER_DOMAIN_DEEP_OCEAN;
+}
+
 void DeepOceanOp::register_layer_op(void)
 {
     layer_op_map::add<DeepOceanOp>("deep_ocean");

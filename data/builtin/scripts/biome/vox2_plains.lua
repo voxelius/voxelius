@@ -2,7 +2,6 @@ biomes.add("vox2_plains", {
   temperature = 15,
   humidity = 45,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

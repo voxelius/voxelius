@@ -35,7 +35,7 @@ overworld:
     hills_depth: 0.45
     hills_scale: 0.3
     biome_shapes:
-      "*": {depth: 0.1, scale: 0.2}
+      default: {depth: 0.1, scale: 0.2}
       builtin:vox2_plains: {depth: 0.125, scale: 0.05}
       builtin:vox2_desert: {depth: 0.125, scale: 0.05}
       builtin:vox2_savanna: {depth: 0.125, scale: 0.05}

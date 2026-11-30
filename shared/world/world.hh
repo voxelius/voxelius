@@ -6,7 +6,7 @@
 #include "shared/constant.hh"
 #include "shared/world/biome_map.hh"
 #include "shared/world/chunk.hh"
-#include "shared/world/heightmap.hh"
+#include "shared/world/column.hh"
 #include "shared/world/world_definition.hh"
 
 class World;
@@ -123,9 +123,6 @@ public:
     constexpr const std::filesystem::path& chunk_dir(void) const;
     constexpr const std::filesystem::path& entity_dir(void) const;
 
-    constexpr Heightmap& heightmap(void);
-    constexpr const Heightmap& heightmap(void) const;
-
     const Column* find_column(const BlockPosXZ& pos) const;
 
     // The store a side keeps its columns in must outlive the world. The
@@ -191,6 +188,7 @@ public:
     biome_id_type biome(const BlockPos& pos) const;
 
     void insert_biomes(const ChunkPosXZ& pos, BiomeSlice biomes);
+    void erase_biomes(const ChunkPosXZ& pos);
     bool has_biomes(const ChunkPosXZ& pos) const;
     const BiomeSlice& biomes(const ChunkPos& pos) const;
     const BiomeSlice& biomes(const ChunkPosXZ& pos) const;
@@ -218,7 +216,6 @@ private:
     entt::registry m_chunk_registry;
     BiomeMap m_biomes;
     WeatherState m_weather {};
-    Heightmap m_heightmap;
     ColumnLookup m_column_lookup;
     config::Map m_config;
     std::filesystem::path m_root;
@@ -274,16 +271,6 @@ constexpr const std::filesystem::path& World::chunk_dir(void) const
 constexpr const std::filesystem::path& World::entity_dir(void) const
 {
     return m_entity_dir;
-}
-
-constexpr Heightmap& World::heightmap(void)
-{
-    return m_heightmap;
-}
-
-constexpr const Heightmap& World::heightmap(void) const
-{
-    return m_heightmap;
 }
 
 template<auto Candidate, typename... Args>

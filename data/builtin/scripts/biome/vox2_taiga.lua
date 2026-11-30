@@ -2,7 +2,6 @@ biomes.add("vox2_taiga", {
   temperature = 8,
   humidity = 55,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

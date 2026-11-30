@@ -2,7 +2,6 @@ biomes.add("vox2_forest", {
   temperature = 13,
   humidity = 65,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

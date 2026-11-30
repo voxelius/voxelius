@@ -35,6 +35,12 @@ void LayerOp<ShoreOp>::evaluate(const LayerContext& context, std::int64_t x, std
     cell = coast ? LAYERED_BEACH : center;
 }
 
+template<>
+std::uint8_t LayerOp<ShoreOp>::output(std::uint8_t input)
+{
+    return input | LAYER_DOMAIN_BEACH;
+}
+
 void ShoreOp::register_layer_op(void)
 {
     layer_op_map::add<ShoreOp>("shore");

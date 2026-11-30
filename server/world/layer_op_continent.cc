@@ -31,6 +31,12 @@ void LayerOp<ContinentOp>::evaluate(const LayerContext& context, std::int64_t x,
     }
 }
 
+template<>
+std::uint8_t LayerOp<ContinentOp>::output(std::uint8_t input)
+{
+    return LAYER_DOMAIN_CLASS | LAYER_DOMAIN_OCEAN;
+}
+
 void ContinentOp::register_layer_op(void)
 {
     layer_op_map::add<ContinentOp>("continent", 1, 0, true);

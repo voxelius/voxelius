@@ -54,9 +54,13 @@ const float NoiseCache2D<CellW, CellH>::get_slow(const BlockPosXZ& pos)
     lpos[0] = static_cast<LocalPosXZ::value_type>(utils::mod_signed<BlockPosXZ::value_type>(pos[0], constant::CHUNK_SIZE));
     lpos[1] = static_cast<LocalPosXZ::value_type>(utils::mod_signed<BlockPosXZ::value_type>(pos[1], constant::CHUNK_SIZE));
 
-    auto& values = get(cpos);
+    auto entry = get_or_create(cpos);
 
-    return sample(values, lpos);
+    std::call_once(entry->init_flag, [this, cpos, entry] {
+        generate(cpos, entry->values);
+    });
+
+    return sample(entry->values, lpos);
 }
 
 template<unsigned CellW, unsigned CellH>

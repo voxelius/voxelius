@@ -13,7 +13,7 @@
 
 #include "server/entity/entity_loader.hh"
 #include "server/universe.hh"
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/utils/region.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
@@ -253,14 +253,14 @@ void LoadTask::process(void)
 
         // Warm the height map here: the columns travel
         // with the chunk and must not be probed on send
-        utils::heightmap_probe(world.get(), cpos_xz);
+        utils::column_probe(world.get(), cpos_xz);
 
         if(m_world->has_biomes(cpos_xz)) {
             return;
         }
 
-        auto& chunk = world->sample_biomes(cpos_xz);
-        auto biomes = std::make_unique<BiomeSlice>(chunk.blocks);
+        auto chunk = world->sample_biomes(cpos_xz);
+        auto biomes = std::make_unique<BiomeSlice>(chunk->blocks);
 
         if(biomes->has_any()) {
             m_biomes = std::move(biomes);

@@ -33,6 +33,12 @@ void LayerOp<ExpandOp>::evaluate(const LayerContext& context, std::int64_t x, st
     cell = expanded;
 }
 
+template<>
+std::uint8_t LayerOp<ExpandOp>::output(std::uint8_t input)
+{
+    return LAYER_DOMAIN_CLASS;
+}
+
 void ExpandOp::register_layer_op(void)
 {
     layer_op_map::add<ExpandOp>("expand");

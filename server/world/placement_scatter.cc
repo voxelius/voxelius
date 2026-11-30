@@ -9,7 +9,7 @@
 #include "shared/world/block_registry.hh"
 #include "shared/world/block_storage.hh"
 
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/utils/rotate.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
@@ -53,7 +53,7 @@ struct ScatterScanCache final {
     vx::hash_map<WouldPlaceKey, bool> would_place;
     vx::hash_map<BlockPosXZ, ColumnWinner> winners;
     vx::hash_map<BlockPosXZ, std::uint64_t> entropy;
-    vx::hash_map<ChunkPosXZ, const BiomeSlice*> biomes;
+    vx::hash_map<ChunkPosXZ, std::shared_ptr<const BiomeChunk>> biomes;
 };
 
 static float scatter_roll(std::uint64_t entropy, std::size_t entry_index, const Identifier& feature_id)
@@ -88,8 +88,7 @@ static block_id_type block_at(const PlacementContext& context, const BlockPos& b
     return fallback;
 }
 
-static block_id_type surface_block_at(const PlacementContext& context, const BlockPos& origin, const Column& column,
-    const BiomeDefinition* biome)
+static block_id_type surface_block_at(const PlacementContext& context, const BlockPos& origin, const BiomeDefinition* biome)
 {
     if(context.storage && context.position == utils::to_chunk(origin)) {
         return context.storage->get(utils::to_local(origin));
@@ -99,7 +98,7 @@ static block_id_type surface_block_at(const PlacementContext& context, const Blo
 
     if(generator) {
         auto pos = BlockPosXZ(origin.x(), origin.z());
-        return generator->surface_block(context.world, pos, column);
+        return generator->surface_block(context.world, pos);
     }
 
     return biome->palette_land_surface.cached;
@@ -136,7 +135,7 @@ static bool can_place(const PlacementContext& context, const BlockPos& origin, c
     auto above = BlockPos(origin.x(), origin.y() + 1, origin.z());
     auto in_chunk = utils::to_chunk(origin) == context.position;
 
-    auto origin_block = surface_block_at(context, origin, column, biome);
+    auto origin_block = surface_block_at(context, origin, biome);
     auto above_block = block_at(context, above, BLOCK_ID_NULL);
 
     if(origin_block == biome->palette_fluid.cached) {
@@ -185,16 +184,15 @@ static biome_id_type biome_cached(const PlacementContext& context, ScatterScanCa
     auto it = cache.biomes.find(cpos);
 
     if(it == cache.biomes.cend()) {
-        auto& chunk = context.world->sample_biomes(cpos);
-        auto& slice = chunk.blocks;
-        auto inserted = cache.biomes.emplace(cpos, &slice);
+        auto chunk = context.world->sample_biomes(cpos);
+        auto inserted = cache.biomes.emplace(cpos, std::move(chunk));
         it = inserted.first;
     }
 
     auto lx = static_cast<std::size_t>(x & (constant::CHUNK_SIZE - 1));
     auto lz = static_cast<std::size_t>(z & (constant::CHUNK_SIZE - 1));
 
-    return it->second->at(lx + lz * constant::CHUNK_SIZE);
+    return it->second->blocks.at(lx + lz * constant::CHUNK_SIZE);
 }
 
 static bool check_footprint(const PlacementContext& context, ScatterScanCache& cache, BlockPos::value_type bx, BlockPos::value_type bz,
@@ -232,7 +230,7 @@ static bool fits_terrain(const PlacementContext& context, const Feature* feature
     columns.max()[0] = origin.x() + bounds.max().x();
     columns.max()[1] = origin.z() + bounds.max().z();
 
-    utils::HeightmapView view(context.world, columns);
+    utils::ColumnView view(context.world, columns);
 
     auto width = static_cast<std::size_t>(columns.max().x() - columns.min().x() + 1);
     auto depth = static_cast<std::size_t>(columns.max().y() - columns.min().y() + 1);
@@ -247,7 +245,7 @@ static bool fits_terrain(const PlacementContext& context, const Feature* feature
             auto x = columns.min().x() + static_cast<BlockPos::value_type>(dx);
             auto z = columns.min().y() + static_cast<BlockPos::value_type>(dz);
 
-            auto& column = view.at(x, z);
+            auto column = view.at(x, z);
 
             if(!column.is_valid()) {
                 return false;
@@ -321,7 +319,7 @@ static bool would_place_uncached(std::uint64_t entropy, BlockPos::value_type bx,
     sample_xz[0] = bx;
     sample_xz[1] = bz;
 
-    auto& column = utils::heightmap_probe_slow(context.world, sample_xz);
+    auto column = utils::column_probe_slow(context.world, sample_xz);
     auto position = BlockPos(bx, column.surface_y, bz);
 
     if(!can_place(context, position, biome, entry, column)) {
@@ -368,7 +366,7 @@ static ColumnWinner find_column_winner(BlockPos::value_type bx, BlockPos::value_
 
     auto biome_id = biome_cached(context, cache, bx, bz);
     auto biome_def = biome_registry::find_definition(biome_id);
-    auto& column = utils::heightmap_probe_slow(context.world, key);
+    auto column = utils::column_probe_slow(context.world, key);
 
     if(biome_def && column.is_valid()) {
         auto origin = BlockPos(bx, column.surface_y, bz);

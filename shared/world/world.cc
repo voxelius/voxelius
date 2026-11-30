@@ -546,6 +546,11 @@ void World::insert_biomes(const ChunkPosXZ& pos, BiomeSlice biomes)
     m_biomes.insert(pos, std::move(biomes));
 }
 
+void World::erase_biomes(const ChunkPosXZ& pos)
+{
+    m_biomes.erase(pos);
+}
+
 bool World::has_biomes(const ChunkPosXZ& pos) const
 {
     return m_biomes.has(pos);
@@ -572,6 +577,5 @@ void World::purge(void)
     m_chunk_registry.clear();
     m_registry.clear();
     m_biomes.purge();
-    m_heightmap.purge();
     m_weather = {};
 }

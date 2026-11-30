@@ -10,6 +10,7 @@
 #include "shared/world/block_registry.hh"
 #include "shared/world/world.hh"
 
+#include "server/utils/column.hh"
 #include "server/world/generator_map.hh"
 #include "server/world/world.hh"
 
@@ -61,23 +62,36 @@ std::shared_ptr<void> Generator<SuperflatGenerator>::create_state(ryml::ConstNod
 }
 
 template<>
-ColumnSlice Generator<SuperflatGenerator>::sample_heightmap(ServerWorld* world, const ChunkPosXZ&)
+void Generator<SuperflatGenerator>::sample_column(ServerWorld* world, const ChunkPosXZ& pos, ColumnData& out)
 {
     auto state = static_cast<SuperflatState*>(world->generator_state());
 
     assert(state);
 
+    auto chunk = world->sample_biomes(pos);
+
+    out = {};
+
     Column column {};
     column.surface_y = state->settings.surface_y;
+    out.columns.fill(column);
 
-    ColumnSlice slice;
-    slice.fill(column);
+    for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
+        auto biome = chunk->blocks[i];
+        auto biome_def = biome_registry::find_definition(biome);
 
-    return slice;
+        if(biome_def == nullptr) {
+            continue;
+        }
+
+        out.materials[i].top = biome_def->palette_land_surface.cached;
+        out.materials[i].filler = biome_def->palette_land_filler.cached;
+        out.materials[i].base = biome_def->palette_base.cached;
+    }
 }
 
 template<>
-bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, BiomeSlice& biomes)
+bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks)
 {
     auto& definition = world->definition();
     auto min_y = definition.min_y >> constant::CHUNK_SIZE_LOG2;
@@ -91,21 +105,10 @@ bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const Ch
 
     assert(state);
 
-    auto biome = biomes[0];
-    auto biome_def = biome_registry::find_definition(biome);
+    auto data = utils::column_probe(world, ChunkPosXZ(pos.x(), pos.z()));
 
     auto surface_y = state->settings.surface_y;
     auto filler_depth = state->settings.filler_depth;
-
-    auto surface = BLOCK_ID_NULL;
-    auto filler = BLOCK_ID_NULL;
-    auto basic = BLOCK_ID_NULL;
-
-    if(biome_def) {
-        surface = biome_def->palette_land_surface.cached;
-        filler = biome_def->palette_land_filler.cached;
-        basic = biome_def->palette_base.cached;
-    }
 
     for(std::size_t i = 0; i < constant::CHUNK_VOLUME; ++i) {
         auto lpos = utils::to_local(i);
@@ -116,14 +119,17 @@ bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const Ch
             continue;
         }
 
+        auto column_index = utils::to_index_xz(LocalPosXZ(lpos.x(), lpos.z()));
+        auto& material = data->materials[column_index];
+
         if(y == surface_y) {
-            blocks.set(i, surface);
+            blocks.set(i, material.top);
         }
         else if(y >= surface_y - filler_depth) {
-            blocks.set(i, filler);
+            blocks.set(i, material.filler);
         }
         else {
-            blocks.set(i, basic);
+            blocks.set(i, material.base);
         }
     }
 
@@ -131,13 +137,12 @@ bool Generator<SuperflatGenerator>::generate_blocks(ServerWorld* world, const Ch
 }
 
 template<>
-block_id_type Generator<SuperflatGenerator>::surface_block(ServerWorld* world, const BlockPosXZ& pos, const Column& column)
+block_id_type Generator<SuperflatGenerator>::surface_block(ServerWorld* world, const BlockPosXZ& pos)
 {
-    if(auto biome_def = biome_registry::find_definition(world->biome_at(pos))) {
-        return biome_def->palette_land_surface.cached;
-    }
+    auto data = utils::column_probe(world, ChunkPosXZ(pos.x() >> constant::CHUNK_SIZE_LOG2, pos.y() >> constant::CHUNK_SIZE_LOG2));
+    auto index = utils::to_index_xz(utils::to_local_xz(pos));
 
-    return BLOCK_ID_NULL;
+    return data->materials[index].top;
 }
 
 void SuperflatGenerator::register_generator(void)

@@ -7,10 +7,8 @@
 class ReadBuffer;
 class WriteBuffer;
 
-constexpr static BlockPos::value_type HEIGHTMAP_UNSET = std::numeric_limits<BlockPos::value_type>::min();
-
 struct Column final {
-    constexpr static BlockPos::value_type UNSET = HEIGHTMAP_UNSET;
+    constexpr static BlockPos::value_type UNSET = std::numeric_limits<BlockPos::value_type>::min();
 
     static void encode(const Column& column, WriteBuffer& buffer);
     static void decode(Column& column, ReadBuffer& buffer);
@@ -23,22 +21,6 @@ struct Column final {
 };
 
 using ColumnSlice = std::array<Column, constant::CHUNK_AREA>;
-
-class Heightmap final {
-public:
-    struct Entry final {
-        std::once_flag init_flag;
-        ColumnSlice data;
-    };
-
-    std::shared_ptr<Entry> find(const ChunkPosXZ& pos) const;
-    std::shared_ptr<Entry> get_or_create(const ChunkPosXZ& pos);
-    void purge(void);
-
-private:
-    mutable std::shared_mutex m_mutex;
-    vx::hash_map<ChunkPosXZ, std::shared_ptr<Entry>> m_entries;
-};
 
 constexpr bool Column::is_valid(void) const
 {

@@ -2,7 +2,6 @@ biomes.add("vox2_marsh", {
   temperature = 22,
   humidity = 90,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

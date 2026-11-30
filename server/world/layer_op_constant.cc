@@ -48,6 +48,12 @@ void LayerOp<ConstantOp>::evaluate(const LayerContext& context, std::int64_t x, 
     cell = static_cast<std::int32_t>(state->biome);
 }
 
+template<>
+std::uint8_t LayerOp<ConstantOp>::output(std::uint8_t input)
+{
+    return LAYER_DOMAIN_BIOME;
+}
+
 void ConstantOp::register_layer_op(void)
 {
     layer_op_map::add<ConstantOp>("constant", 1, 0, true, true);

@@ -20,7 +20,7 @@
 #include "server/globals.hh"
 #include "server/net/sessions.hh"
 #include "server/universe.hh"
-#include "server/utils/heightmap.hh"
+#include "server/utils/column.hh"
 #include "server/world/world.hh"
 
 constexpr static std::uint64_t CONTENT_TICK_INTERVAL = constant::FIXED_TICKRATE;
@@ -215,7 +215,7 @@ static void strike(ServerWorld* world, const WeatherTypeDefinition* def)
         return;
     }
 
-    auto column = utils::heightmap_probe_slow(world, BlockPosXZ(x, z));
+    auto column = utils::column_probe_slow(world, BlockPosXZ(x, z));
     auto y = static_cast<BlockPos::value_type>(origin.y());
 
     if(column.is_valid()) {

@@ -2,7 +2,6 @@ biomes.add("vox2_shrubland", {
   temperature = 22,
   humidity = 30,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "dirt" },

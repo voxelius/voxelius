@@ -10,6 +10,13 @@
 #include "server/world/layer_op_map.hh"
 #include "server/world/world.hh"
 
+constexpr static std::array LAYERED_MARKERS = {
+    std::make_pair(LAYER_DOMAIN_OCEAN, layered_symbol::OCEAN),
+    std::make_pair(LAYER_DOMAIN_DEEP_OCEAN, layered_symbol::DEEP_OCEAN),
+    std::make_pair(LAYER_DOMAIN_RIVER, layered_symbol::RIVER),
+    std::make_pair(LAYER_DOMAIN_BEACH, layered_symbol::BEACH),
+};
+
 static std::optional<layered_symbol> layered_symbol_from_name(std::string_view name)
 {
     if(name == "ocean") {
@@ -93,15 +100,6 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
 
             auto index = static_cast<std::size_t>(symbol.value());
             stack.symbols[index] = biome;
-        }
-
-        for(std::size_t i = 0; i < LAYERED_SYMBOL_COUNT; ++i) {
-            if(stack.symbols[i] != BIOME_ID_NULL) {
-                continue;
-            }
-
-            msg::log_error("{}: biome_source needs the ocean, deep_ocean, river and beach symbols; the world is skipped", where);
-            return false;
         }
     }
 
@@ -273,6 +271,20 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
             }
         }
 
+        std::uint8_t parent_domain = LAYER_DOMAIN_NONE;
+
+        if(definition.parent >= 0) {
+            auto index = static_cast<std::size_t>(definition.parent);
+
+            parent_domain = stack.layers[index].domain;
+        }
+
+        definition.domain = parent_domain;
+
+        if(op->output) {
+            definition.domain = op->output(parent_domain);
+        }
+
         stack.layers.push_back(std::move(definition));
     }
 
@@ -313,109 +325,59 @@ static bool layered_parse_stack(ryml::ConstNodeRef settings, LayeredStack& stack
         }
     }
 
+    auto scale4_index = static_cast<std::size_t>(stack.scale4);
+    auto required = stack.layers[scale4_index].domain;
+
+    if(stack.scale1 >= 0) {
+        auto scale1_index = static_cast<std::size_t>(stack.scale1);
+        required |= stack.layers[scale1_index].domain;
+    }
+
+    if(required & LAYER_DOMAIN_CLASS) {
+        msg::log_error("{}: a biome source layer ends on a land class; terminate the stack with biome; the world is skipped", where);
+        return false;
+    }
+
+    for(auto [domain, symbol] : LAYERED_MARKERS) {
+        if(0 == (required & static_cast<std::uint8_t>(domain))) {
+            continue;
+        }
+
+        auto index = static_cast<std::size_t>(symbol);
+
+        if(stack.symbols[index]) {
+            continue;
+        }
+
+        msg::log_error("{}: biome_source emits a marker without a matching biome symbol; the world is skipped", where);
+        return false;
+    }
+
     return true;
 }
 
 static biome_id_type layered_biome_id(const LayeredStack& stack, std::int32_t value)
 {
-    if(value == LAYERED_OCEAN) {
-        return stack.symbols[static_cast<std::size_t>(layered_symbol::OCEAN)];
+    switch(value) {
+        case LAYERED_OCEAN:
+            return stack.symbols[static_cast<std::size_t>(layered_symbol::OCEAN)];
+
+        case LAYERED_DEEP_OCEAN:
+            return stack.symbols[static_cast<std::size_t>(layered_symbol::DEEP_OCEAN)];
+
+        case LAYERED_RIVER:
+            return stack.symbols[static_cast<std::size_t>(layered_symbol::RIVER)];
+
+        case LAYERED_BEACH:
+            return stack.symbols[static_cast<std::size_t>(layered_symbol::BEACH)];
+
+        default:
+            break;
     }
 
-    if(value == LAYERED_DEEP_OCEAN) {
-        return stack.symbols[static_cast<std::size_t>(layered_symbol::DEEP_OCEAN)];
-    }
+    assert(value > LAYERED_LAND);
 
-    if(value == LAYERED_RIVER) {
-        return stack.symbols[static_cast<std::size_t>(layered_symbol::RIVER)];
-    }
-
-    if(value == LAYERED_BEACH) {
-        return stack.symbols[static_cast<std::size_t>(layered_symbol::BEACH)];
-    }
-
-    if(value >= 0) {
-        return static_cast<biome_id_type>(value);
-    }
-
-    return BIOME_ID_NULL;
-}
-
-static bool layered_is_biome_value(std::int32_t value)
-{
-    if(value >= LAYERED_BEACH && value < LAYERED_LAND) {
-        return true;
-    }
-
-    auto count = static_cast<std::int32_t>(biome_registry::all_definitions().size());
-
-    return value > LAYERED_LAND && value < count;
-}
-
-static std::int32_t layered_nearest_biome(const LayeredRect& rect, const std::vector<std::int32_t>& values, std::int64_t x, std::int64_t z)
-{
-    auto limit = std::max(rect.w, rect.h);
-
-    for(auto radius = 1; radius <= limit; radius += 1) {
-        for(auto dz = -radius; dz <= radius; dz += 1) {
-            auto dz_edge = dz == -radius || dz == radius;
-
-            for(auto dx = -radius; dx <= radius; dx += 1) {
-                auto dx_edge = dx == -radius || dx == radius;
-                auto on_ring = dx_edge || dz_edge;
-
-                if(on_ring) {
-                    auto neighbour_x = x + dx;
-                    auto neighbour_z = z + dz;
-
-                    if(neighbour_x < rect.x || neighbour_x >= rect.x + rect.w) {
-                        continue;
-                    }
-
-                    if(neighbour_z < rect.z || neighbour_z >= rect.z + rect.h) {
-                        continue;
-                    }
-
-                    auto neighbour_index = utils::layered_index(rect, neighbour_x, neighbour_z);
-                    auto value = values[neighbour_index];
-
-                    if(layered_is_biome_value(value)) {
-                        return value;
-                    }
-                }
-            }
-        }
-    }
-
-    return LAYERED_LAND;
-}
-
-// A layer can leave a cell with a marker instead of a biome;
-// take the closest real biome so no unknown id reaches the slice
-static void layered_repair_values(const LayeredRect& rect, std::vector<std::int32_t>& values)
-{
-    auto patches = std::vector<std::pair<std::size_t, std::int32_t>>();
-
-    for(auto z = rect.z; z < rect.z + rect.h; ++z) {
-        for(auto x = rect.x; x < rect.x + rect.w; ++x) {
-            auto index = utils::layered_index(rect, x, z);
-            auto value = values[index];
-
-            if(layered_is_biome_value(value)) {
-                continue;
-            }
-
-            auto neighbour = layered_nearest_biome(rect, values, x, z);
-
-            if(layered_is_biome_value(neighbour)) {
-                patches.emplace_back(index, neighbour);
-            }
-        }
-    }
-
-    for(auto& patch : patches) {
-        values[patch.first] = patch.second;
-    }
+    return static_cast<biome_id_type>(value);
 }
 
 static void layered_evaluate(const LayeredStack& stack, std::uint64_t seed, int layer_index, const LayeredRect& rect,
@@ -486,11 +448,14 @@ void biome_source::fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& 
 
     std::vector<std::int32_t> cells;
     layered_evaluate(state->stack, seed, state->stack.scale4, cell_rect, cells);
-    layered_repair_values(cell_rect, cells);
 
     for(std::size_t i = 0; i < cells.size(); ++i) {
         out.cells[i] = layered_biome_id(state->stack, cells[i]);
     }
+
+    assert(std::ranges::none_of(out.cells, [](biome_id_type id) {
+        return id == BIOME_ID_NULL;
+    }));
 
     if(state->stack.scale1 >= 0) {
         LayeredRect block_rect;
@@ -501,11 +466,14 @@ void biome_source::fill(ServerWorld* world, const ChunkPosXZ& cpos, BiomeChunk& 
 
         std::vector<std::int32_t> blocks;
         layered_evaluate(state->stack, seed, state->stack.scale1, block_rect, blocks);
-        layered_repair_values(block_rect, blocks);
 
         for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
             out.blocks[i] = layered_biome_id(state->stack, blocks[i]);
         }
+
+        assert(std::ranges::none_of(out.blocks, [](biome_id_type id) {
+            return id == BIOME_ID_NULL;
+        }));
 
         return;
     }

@@ -21,6 +21,18 @@ enum class layered_symbol : std::size_t {
     BEACH,
 };
 
+enum layer_domain : std::uint8_t {
+    LAYER_DOMAIN_NONE = 0,
+    LAYER_DOMAIN_CLASS = 1U << 0,
+    LAYER_DOMAIN_BIOME = 1U << 1,
+    LAYER_DOMAIN_OCEAN = 1U << 2,
+    LAYER_DOMAIN_DEEP_OCEAN = 1U << 3,
+    LAYER_DOMAIN_RIVER = 1U << 4,
+    LAYER_DOMAIN_BEACH = 1U << 5,
+};
+
+constexpr static std::uint8_t LAYER_DOMAIN_MARKERS = LAYER_DOMAIN_OCEAN | LAYER_DOMAIN_DEEP_OCEAN | LAYER_DOMAIN_RIVER | LAYER_DOMAIN_BEACH;
+
 struct LayeredTable final {
     std::string id;
     std::vector<biome_id_type> values;
@@ -37,6 +49,7 @@ struct LayeredDef final {
     int table { -1 };
     int scale { 0 };
     int border { 1 };
+    std::uint8_t domain { LAYER_DOMAIN_NONE };
     std::shared_ptr<void> params;
 };
 
@@ -62,6 +75,7 @@ template<typename T>
 struct LayerOp final {
     static bool parse(LayeredDef& definition, const LayeredStack& stack, ryml::ConstNodeRef child, std::string_view where);
     static void evaluate(const LayerContext& context, std::int64_t x, std::int64_t z, std::int32_t& cell);
+    static std::uint8_t output(std::uint8_t input) = delete;
 };
 
 struct LayerOpDefinition final {
@@ -72,6 +86,7 @@ struct LayerOpDefinition final {
     bool scale_free { false };
     entt::delegate<bool(LayeredDef& definition, const LayeredStack& stack, ryml::ConstNodeRef child, std::string_view where)> parse;
     entt::delegate<void(const LayerContext& context, std::int64_t x, std::int64_t z, std::int32_t& cell)> evaluate;
+    entt::delegate<std::uint8_t(std::uint8_t)> output;
 };
 
 #endif /* A7E4B1C9_5D2F_4A83_9C61_0B7F1E4D8A25 */

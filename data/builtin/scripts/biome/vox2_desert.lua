@@ -2,7 +2,6 @@ biomes.add("vox2_desert", {
   temperature = 30,
   humidity = 10,
 
-
   palette = {
     base = { name = "stone" },
     land_filler = { name = "sandstone" },

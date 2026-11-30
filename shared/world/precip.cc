@@ -1,8 +1,6 @@
 #include "shared/pch.hh"
 
 #include "shared/world/precip.hh"
-
-#include "shared/world/heightmap.hh"
 #include "shared/world/precip_registry.hh"
 #include "shared/world/weather_registry.hh"
 #include "shared/world/world.hh"
