@@ -44,7 +44,6 @@ public:
 
     const Chunk& get(const ChunkPosXZ& cpos);
     const Column* find(const BlockPosXZ& bpos) const;
-    std::size_t size(void) const;
 
     void touch(const BlockPos& bpos);
 

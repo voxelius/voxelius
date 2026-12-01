@@ -15,8 +15,6 @@ public:
     std::shared_ptr<Entry> find(const ChunkPosXZ& pos) const;
     std::shared_ptr<Entry> get_or_create(const ChunkPosXZ& pos);
     void erase(const ChunkPosXZ& pos);
-    void purge(void);
-    std::size_t size(void) const;
 
 private:
     mutable std::shared_mutex m_mutex;

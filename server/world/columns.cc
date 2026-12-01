@@ -228,11 +228,6 @@ const Column* WorldColumns::find(const BlockPosXZ& bpos) const
     return &it->second.columns[index];
 }
 
-std::size_t WorldColumns::size(void) const
-{
-    return m_chunks.size();
-}
-
 void WorldColumns::erase(const ChunkPosXZ& cpos)
 {
     auto it = m_chunks.find(cpos);

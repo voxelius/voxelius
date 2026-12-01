@@ -24,7 +24,7 @@ overworld:
 
   generator_settings:
     sea_level: 0
-    surface_depth: 4
+    surface_depth: 4 # Each column picks 1..this many filler blocks
     density_factor: 1.0
     density_offset: -0.46875
     noise_amplitude: 1.0

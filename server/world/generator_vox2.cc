@@ -2,6 +2,7 @@
 
 #include "server/world/generator_vox2.hh"
 
+#include "core/utils/fakerand.hh"
 #include "core/utils/interpolation.hh"
 #include "core/utils/yaml.hh"
 
@@ -61,6 +62,10 @@ constexpr static std::array SURFACE_OFFSETS = {
 constexpr static std::uint64_t SALT_BIOMES = UINT64_C(0xA54FF53A5F1D36F1);
 constexpr static std::uint64_t SALT_DENSITY = UINT64_C(0x6A09E667F3BCC909);
 constexpr static std::uint64_t SALT_STREAM = UINT64_C(0x9E3779B97F4A7C15);
+constexpr static std::uint64_t SALT_SURFACE_DEPTH = UINT64_C(0xD1B54A32D192ED03);
+constexpr static std::uint64_t SALT_BEDROCK = UINT64_C(0x94D049BB133111EB);
+
+constexpr static FakeRand COLUMN_RAND(UINT64_C(0xBF58476D1CE4E5B9), UINT64_C(0x9E3779B97F4A7C15));
 
 static_assert(constant::CHUNK_SIZE % CELL_SIZE == 0);
 static_assert(OCTAVE_WEIGHT_SUM == static_cast<float>((1 << MAX_OCTAVES) - 1));
@@ -530,18 +535,6 @@ static SurfaceMaterial resolve_surface(const Vox2State* state, const Vox2Surface
     return result;
 }
 
-static int bedrock_depth(std::uint64_t seed, BlockPos::value_type x, BlockPos::value_type z)
-{
-    auto value = static_cast<std::uint64_t>(x) * UINT64_C(0x9E3779B97F4A7C15);
-    value ^= static_cast<std::uint64_t>(z) * UINT64_C(0xC2B2AE3D27D4EB4F);
-    value ^= seed;
-    value ^= value >> 33;
-    value *= UINT64_C(0xFF51AFD7ED558CCD);
-    value ^= value >> 33;
-
-    return 1 + static_cast<int>(value % static_cast<std::uint64_t>(BEDROCK_DEPTH));
-}
-
 static void seed_state(Vox2State* state, std::uint64_t seed)
 {
     std::call_once(state->seed_once, [state, seed] {
@@ -698,13 +691,19 @@ static int surface_slope(const ColumnSlice& columns, int local_x, int local_z)
     return slope;
 }
 
-static void build_column(Vox2State* state, std::uint64_t seed, int chunk_x, int chunk_z, const BiomeChunk* chunk, ColumnData& out)
+static void build_column(Vox2State* state, ServerWorld* world, int chunk_x, int chunk_z, const BiomeChunk* chunk, ColumnData& out)
 {
     assert(chunk);
+    assert(world);
+
     auto& settings = state->settings;
     auto levels = static_cast<int>((settings.max_y - settings.min_y + 1) / VERTICAL_RESOLUTION);
-    std::vector<float> values(static_cast<std::size_t>(GRID_SIZE * GRID_SIZE * (levels + 1)));
+
+    std::vector<float> values;
+    values.resize(static_cast<std::size_t>(GRID_SIZE * GRID_SIZE * (levels + 1)));
+
     std::array<Vox2CellTerm, static_cast<std::size_t>(GRID_SIZE * GRID_SIZE)> terms {};
+
     auto noise_bound = OCTAVE_WEIGHT_SUM * PERLIN_OUTPUT_BOUND / 512.0f * settings.noise_amplitude;
     auto zero_low = std::numeric_limits<float>::max();
     auto zero_high = std::numeric_limits<float>::lowest();
@@ -837,22 +836,32 @@ static void build_column(Vox2State* state, std::uint64_t seed, int chunk_x, int 
     }
 
     for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
-        auto& column = out.columns[i];
+        auto lpos = utils::to_local_xz(i);
+        auto sea_density = column_density(values, settings, levels, lpos.x(), settings.sea_level, lpos.y());
 
-        if(column.surface_y == Column::UNSET || column.surface_y < settings.sea_level) {
-            column.liquid_y = settings.sea_level;
-        }
-        else {
-            column.liquid_y = Column::UNSET;
-        }
+        out.columns[i].liquid_y = sea_density <= 0.0f ? settings.sea_level : Column::UNSET;
     }
+
+    auto entropy_data = world->sample_entropy(ChunkPosXZ(chunk_x, chunk_z));
 
     for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
         auto lpos = utils::to_local_xz(i);
         auto cell_x = static_cast<int>(lpos.x()) / CELL_SIZE;
         auto cell_z = static_cast<int>(lpos.y()) / CELL_SIZE;
         auto mountain = terms[cell_z * GRID_SIZE + cell_x].mountain;
-        auto bpos = utils::to_block_xz(ChunkPosXZ(chunk_x, chunk_z), lpos);
+
+        auto entropy_index = static_cast<std::size_t>(lpos.x() + lpos.y() * constant::CHUNK_SIZE);
+        auto entropy = entropy_data->at(entropy_index);
+
+        auto depth_random = COLUMN_RAND.get(entropy ^ SALT_SURFACE_DEPTH);
+        auto depth = 0;
+
+        if(settings.surface_depth > 0) {
+            depth = 1 + static_cast<int>(depth_random % static_cast<std::uint64_t>(settings.surface_depth));
+        }
+
+        out.surface_depths[i] = static_cast<std::uint8_t>(depth);
+        out.bedrock[i] = 1 + static_cast<std::uint8_t>(COLUMN_RAND.get(entropy ^ SALT_BEDROCK) % BEDROCK_DEPTH);
 
         Vox2SurfaceContext context;
         context.biome = chunk->blocks[i];
@@ -862,8 +871,10 @@ static void build_column(Vox2State* state, std::uint64_t seed, int chunk_x, int 
         context.slope = surface_slope(out.columns, static_cast<int>(lpos.x()), static_cast<int>(lpos.y()));
 
         out.materials[i] = resolve_surface(state, context, mountain);
-        out.bedrock[i] = static_cast<std::uint8_t>(bedrock_depth(seed, bpos.x(), bpos.y()));
     }
+
+    out.levels = levels;
+    out.density = std::move(values);
 }
 
 static void parse_biome_shape(ryml::ConstNodeRef node, BiomeShape& shape, std::string_view where)
@@ -1026,7 +1037,7 @@ void Generator<Vox2Generator>::sample_column(ServerWorld* world, const ChunkPosX
 
     auto chunk = world->sample_biomes(pos);
 
-    build_column(state, world->seed, pos.x(), pos.y(), chunk.get(), out);
+    build_column(state, world, pos.x(), pos.y(), chunk.get(), out);
 }
 
 template<>
@@ -1052,8 +1063,9 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
     for(std::size_t i = 0; i < constant::CHUNK_VOLUME; ++i) {
         auto lpos = utils::to_local(i);
         auto y = utils::to_block(pos, lpos).y();
+        auto local_x = static_cast<int>(lpos.x());
+        auto local_z = static_cast<int>(lpos.z());
         auto column_index = utils::to_index_xz(LocalPosXZ(lpos.x(), lpos.z()));
-        auto surface = data->columns[column_index].surface_y;
         auto& material = data->materials[column_index];
 
         if(state->bedrock && y - settings.min_y < data->bedrock[column_index]) {
@@ -1061,7 +1073,10 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
             continue;
         }
 
-        if(surface == Column::UNSET || y > surface) {
+        auto density = column_density(data->density, settings, data->levels, local_x, y, local_z);
+        auto solid = density > 0.0f;
+
+        if(!solid) {
             if(y > settings.sea_level) {
                 continue;
             }
@@ -1073,12 +1088,33 @@ bool Generator<Vox2Generator>::generate_blocks(ServerWorld* world, const ChunkPo
             continue;
         }
 
+        auto depth = data->surface_depths[column_index];
+        auto limit = std::max(1, static_cast<int>(depth));
+        auto above = 0;
+
+        for(auto dy = 1; dy <= limit; dy += 1) {
+            auto above_y = y + dy;
+
+            if(above_y > settings.max_y) {
+                break;
+            }
+
+            auto above_density = column_density(data->density, settings, data->levels, local_x, above_y, local_z);
+            auto above_solid = above_density > 0.0f;
+
+            if(!above_solid) {
+                break;
+            }
+
+            above += 1;
+        }
+
         auto material_id = material.base;
 
-        if(y == surface) {
+        if(above == 0) {
             material_id = material.top;
         }
-        else if(surface - y <= settings.surface_depth) {
+        else if(depth > 0 && above < depth) {
             material_id = material.filler;
         }
 

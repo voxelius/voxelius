@@ -43,17 +43,3 @@ void ColumnCache::erase(const ChunkPosXZ& pos)
 
     m_entries.erase(pos);
 }
-
-void ColumnCache::purge(void)
-{
-    std::unique_lock lock(m_mutex);
-
-    m_entries.clear();
-}
-
-std::size_t ColumnCache::size(void) const
-{
-    std::shared_lock lock(m_mutex);
-
-    return m_entries.size();
-}

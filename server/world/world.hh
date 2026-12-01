@@ -20,14 +20,6 @@ public:
         std::vector<FeatureInstance> data;
     };
 
-    struct CacheSizes final {
-        std::size_t columns { 0 };
-        std::size_t biomes { 0 };
-        std::size_t entropy { 0 };
-        std::size_t scatter { 0 };
-        std::size_t world_columns { 0 };
-    };
-
     explicit ServerWorld(std::shared_ptr<const ServerWorldDefinition> definition);
 
     constexpr const GeneratorDefinition* generator(void) const;
@@ -45,7 +37,6 @@ public:
     std::shared_ptr<ScatterEntry> scatter_entry(const ChunkPosXZ& pos);
 
     void evict_column(const ChunkPosXZ& pos);
-    CacheSizes cache_sizes(void) const;
 
     void commit_placements(BlockStorage& storage, const ChunkPos& cpos);
     void commit_placements(BlockStorage& storage, const ChunkPos& cpos, std::span<const FeatureInstance> instances);

@@ -14,8 +14,11 @@ struct SurfaceMaterial final {
 
 struct ColumnData final {
     ColumnSlice columns {};
+    std::array<std::uint8_t, constant::CHUNK_AREA> surface_depths {};
     std::array<std::uint8_t, constant::CHUNK_AREA> bedrock {};
     std::array<SurfaceMaterial, constant::CHUNK_AREA> materials {};
+    std::vector<float> density;
+    int levels { 0 };
 };
 
 #endif /* E4B7A1C5_9D2F_4A63_8C1B_7F5E3A9D2C68 */

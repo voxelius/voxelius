@@ -366,25 +366,6 @@ void ServerWorld::evict_column(const ChunkPosXZ& pos)
     m_scatter_cache.erase(pos);
 }
 
-ServerWorld::CacheSizes ServerWorld::cache_sizes(void) const
-{
-    CacheSizes sizes;
-    sizes.columns = m_column_cache.size();
-    sizes.world_columns = m_columns.size();
-
-    std::shared_lock biome_lock(m_biome_mutex, std::defer_lock);
-    std::shared_lock entropy_lock(m_entropy_mutex, std::defer_lock);
-    std::shared_lock scatter_lock(m_scatter_mutex, std::defer_lock);
-
-    std::lock(biome_lock, entropy_lock, scatter_lock);
-
-    sizes.biomes = m_biome_cache.size();
-    sizes.entropy = m_entropy_cache.size();
-    sizes.scatter = m_scatter_cache.size();
-
-    return sizes;
-}
-
 void ServerWorld::schedule(const ChunkPos& cpos, const LocalPos& lpos, std::uint64_t deadline, block_tick_source source)
 {
     if(auto chunk = find_chunk(cpos)) {
