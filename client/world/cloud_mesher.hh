@@ -18,16 +18,20 @@ struct CloudVertex final {
 };
 
 struct CloudWindow final {
-    std::int32_t min_x;
-    std::int32_t min_z;
+    std::int64_t min_x;
+    std::int64_t min_z;
+    std::int64_t base_x;
+    std::int64_t base_z;
+    BlockPos::value_type frame_y;
     std::size_t cells_x;
     std::size_t cells_z;
+    float phase_x;
+    float phase_z;
 };
 
 struct CloudBatch final {
     std::size_t index_offset;
     std::size_t index_count;
-    Eigen::Vector2f center;
     float fade;
     float blend_start;
     float blend_width;
@@ -38,6 +42,8 @@ struct CloudMesh final {
     std::vector<CloudVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<CloudBatch> batches;
+    BlockPos frame;
+    WeatherPoint drift;
 };
 
 namespace cloud_mesher

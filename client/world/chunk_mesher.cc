@@ -144,7 +144,7 @@ static ChunkPos face_delta(block_face face)
 
 static float mesh_queue_distance_sq(const ChunkPos& cpos, const Eigen::Vector3f& focus)
 {
-    Eigen::Vector3f position = utils::to_fvec(cpos - client_camera::chunk) * static_cast<float>(constant::CHUNK_SIZE);
+    Eigen::Vector3f position = utils::to_relative(client_camera::chunk, cpos, Eigen::Vector3f::Zero());
     Eigen::Vector3f delta = position - client_camera::local - focus;
     return delta.squaredNorm();
 }

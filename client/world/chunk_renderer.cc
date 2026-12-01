@@ -202,7 +202,7 @@ static void update_chunk_positions_tbo(void)
             continue;
         }
 
-        s_chunk_positions[mesh.slot] = utils::to_fvec(chunk.position - client_camera::chunk);
+        s_chunk_positions[mesh.slot] = utils::to_relative(client_camera::chunk, chunk.position, Eigen::Vector3f::Zero());
     }
 
     glBindBuffer(GL_TEXTURE_BUFFER, s_chunk_positions_buffer);
@@ -255,7 +255,7 @@ static float chunk_distance_sq(entt::entity entity)
 {
     auto& chunk_registry = globals::world->chunk_registry();
     const auto& chunk = chunk_registry.get<ChunkComponent>(entity);
-    Eigen::Vector3f position = utils::to_fvec(chunk.position - client_camera::chunk) * static_cast<float>(constant::CHUNK_SIZE);
+    Eigen::Vector3f position = utils::to_relative(client_camera::chunk, chunk.position, Eigen::Vector3f::Zero());
     Eigen::Vector3f delta = position - client_camera::local;
     return delta.squaredNorm();
 }

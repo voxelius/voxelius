@@ -370,8 +370,8 @@ static int api_state(lua_State* L)
 
 static bool sample(lua_State* L)
 {
-    auto x = luaL_checknumber(L, 1);
-    auto z = luaL_checknumber(L, 2);
+    auto x = static_cast<BlockPos::value_type>(luaL_checkinteger(L, 1));
+    auto z = static_cast<BlockPos::value_type>(luaL_checkinteger(L, 2));
 
     auto world = WorldScope::active();
 
@@ -384,8 +384,12 @@ static bool sample(lua_State* L)
     auto& weather_state = world->weather();
     auto& allowed = definition.weather;
 
-    auto coverage = weather_state.coverage(allowed, static_cast<float>(x), static_cast<float>(z), world->weather_tick);
-    auto type = weather_state.type_at(allowed, static_cast<float>(x), static_cast<float>(z), world->weather_tick);
+    WeatherPoint point;
+    point.x = x;
+    point.z = z;
+
+    auto coverage = weather_state.coverage(allowed, point, world->weather_tick);
+    auto type = weather_state.type_at(allowed, point, world->weather_tick);
 
     lua_newtable(L);
 
@@ -420,9 +424,9 @@ static int api_sample(lua_State* L)
 
 static bool precip_at(lua_State* L)
 {
-    auto x = luaL_checknumber(L, 1);
-    auto y = luaL_checknumber(L, 2);
-    auto z = luaL_checknumber(L, 3);
+    auto x = static_cast<BlockPos::value_type>(luaL_checkinteger(L, 1));
+    auto y = static_cast<BlockPos::value_type>(luaL_checkinteger(L, 2));
+    auto z = static_cast<BlockPos::value_type>(luaL_checkinteger(L, 3));
 
     auto world = WorldScope::active();
 
@@ -434,8 +438,8 @@ static bool precip_at(lua_State* L)
     auto& definition = world->definition();
     auto& allowed = definition.weather;
 
-    auto precip_ctx = precip::context(world, allowed, static_cast<float>(x), static_cast<float>(z));
-    auto selection = precip::select(world, precip_ctx, static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    auto precip_ctx = precip::context(world, allowed, x, z);
+    auto selection = precip::select(world, precip_ctx, BlockPos(x, y, z));
 
     lua_newtable(L);
 

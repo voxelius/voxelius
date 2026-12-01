@@ -6,14 +6,12 @@ layout(location = 2) in vec4 vert_Color;
 
 uniform mat4 u_CloudViewProjection;
 uniform vec3 u_CameraOrigin;
-uniform vec2 u_DeckCenter;
 uniform vec3 u_WindOffset;
 uniform vec3 u_SunDirection;
 uniform vec3 u_SunColor;
 uniform vec3 u_SkyColor;
 uniform vec3 u_HazeColor;
 uniform vec2 u_HazeRange;
-uniform vec3 u_CameraPosition;
 uniform float u_FadeDistance;
 uniform vec2 u_BlendRange;
 uniform float u_DepthBias;
@@ -24,12 +22,13 @@ const float FADE_START = 0.55;
 
 void main(void)
 {
-    vec3 world = vert_Position + vec3(u_WindOffset.x, 0.0, u_WindOffset.z);
-    vec3 local = world - u_CameraOrigin;
+    // Every term stays small: the vertices are relative to the frame the
+    // mesh was built around, and the uniforms carry the deltas since then
+    vec3 local = vert_Position + u_WindOffset - u_CameraOrigin;
 
     // The fades belong to the window the mesh was built around; measuring
     // them in the wind-shifted position would move them with the drift
-    vec2 offset = vert_Position.xz - u_DeckCenter;
+    vec2 offset = vert_Position.xz;
     float horizontal = length(offset);
 
     // The rings tile square windows, so their own edge is the
@@ -54,7 +53,7 @@ void main(void)
     float wrap = clamp(dot(normal, u_SunDirection) * 0.5 + 0.5, 0.0, 1.0);
     float sky = 0.65 + 0.35 * max(normal.y, 0.0);
 
-    vec3 to_camera = normalize(u_CameraPosition - world);
+    vec3 to_camera = -normalize(local);
     float backlit = pow(max(dot(-to_camera, u_SunDirection), 0.0), 6.0);
 
     vec3 lit = u_SkyColor * sky;

@@ -41,12 +41,6 @@ Eigen::Vector3f to_relative(const ChunkPos& pivot_cpos, const Eigen::Vector3f& p
 
 namespace utils
 {
-Eigen::Vector3f to_fvec(const ChunkPos& cpos);
-Eigen::Vector3f to_fvec(const ChunkPos& cpos, const Eigen::Vector3f& offset);
-} // namespace utils
-
-namespace utils
-{
 LocalPos wrap_local(const LocalPos& lpos);
 LocalPosXZ wrap_local_xz(const LocalPosXZ& lpos);
 } // namespace utils

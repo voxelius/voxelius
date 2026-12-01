@@ -22,9 +22,9 @@ struct std::hash<ChunkPos> final {
     constexpr inline std::size_t operator()(const ChunkPos& pos) const
     {
         std::size_t value = 0;
-        value ^= pos.x() * 73856093;
-        value ^= pos.y() * 19349663;
-        value ^= pos.z() * 83492791;
+        value ^= static_cast<std::size_t>(pos.x()) * 73856093;
+        value ^= static_cast<std::size_t>(pos.y()) * 19349663;
+        value ^= static_cast<std::size_t>(pos.z()) * 83492791;
         return value;
     }
 };
@@ -34,8 +34,8 @@ struct std::hash<ChunkPosXZ> final {
     constexpr inline std::size_t operator()(const ChunkPosXZ& pos) const
     {
         std::size_t value = 0;
-        value ^= pos.x() * 73856093;
-        value ^= pos.y() * 19349663;
+        value ^= static_cast<std::size_t>(pos.x()) * 73856093;
+        value ^= static_cast<std::size_t>(pos.y()) * 19349663;
         return value;
     }
 };
@@ -45,8 +45,8 @@ struct std::hash<BlockPosXZ> final {
     constexpr inline std::size_t operator()(const BlockPosXZ& pos) const
     {
         std::size_t value = 0;
-        value ^= pos.x() * 73856093;
-        value ^= pos.y() * 19349663;
+        value ^= static_cast<std::size_t>(pos.x()) * 73856093;
+        value ^= static_cast<std::size_t>(pos.y()) * 19349663;
         return value;
     }
 };

@@ -33,11 +33,11 @@ static float random_float(std::mt19937_64& random)
     return static_cast<float>(value >> 11) / static_cast<float>(1ULL << 53);
 }
 
-static Eigen::Vector2f player_center(World* world)
+static WeatherPoint player_center(World* world)
 {
     auto& registry = world->registry();
 
-    Eigen::Vector2f sum = Eigen::Vector2f::Zero();
+    WeatherPoint sum;
     std::size_t count = 0;
 
     for(auto& session : sessions::all()) {
@@ -54,16 +54,28 @@ static Eigen::Vector2f player_center(World* world)
         }
 
         const auto& transform = registry.get<Transform>(session.player);
-        auto position = utils::to_fvec(transform.chunk) + transform.local;
-        sum += Eigen::Vector2f(position.x(), position.z());
+        auto point = weather::to_point(transform.chunk, transform.local);
+
+        sum.x += point.x;
+        sum.z += point.z;
+        sum.fx += point.fx;
+        sum.fz += point.fz;
         count += 1;
     }
 
     if(count == 0) {
-        return Eigen::Vector2f::Zero();
+        return {};
     }
 
-    return sum / static_cast<float>(count);
+    auto blocks = static_cast<std::int64_t>(count);
+    auto fractions = static_cast<float>(count);
+
+    WeatherPoint result;
+    result.x = sum.x / blocks;
+    result.z = sum.z / blocks;
+    result.fx = sum.fx / fractions;
+    result.fz = sum.fz / fractions;
+    return result;
 }
 
 static void call_tick_callback(const WeatherCallback& callback)
@@ -149,7 +161,7 @@ static cvar::status cmd_weather_force(const cvar::Context& ctx, std::span<const 
     auto& state = world->weather();
     auto& allowed = definition.weather;
 
-    auto tick = state.solve_force(allowed, type, center.x(), center.y(), world->weather_tick);
+    auto tick = state.solve_force(allowed, type, center, world->weather_tick);
 
     if(!tick.has_value()) {
         msg::log_error("weather_force: {} cannot reach the players in this world", args[0]);
@@ -159,10 +171,10 @@ static cvar::status cmd_weather_force(const cvar::Context& ctx, std::span<const 
 
     world->weather_tick = tick.value();
 
-    auto coverage = state.coverage(allowed, center.x(), center.y(), world->weather_tick);
+    auto coverage = state.coverage(allowed, center, world->weather_tick);
 
-    msg::log_info("weather_force: {} is now active (coverage {:.2f} at {:.0f}, {:.0f}, weather tick {})", args[0], coverage, center.x(),
-        center.y(), world->weather_tick);
+    msg::log_info("weather_force: {} is now active (coverage {:.2f} at {}, {}, weather tick {})", args[0], coverage, center.x, center.z,
+        world->weather_tick);
     return cvar::status::OK;
 }
 
@@ -198,12 +210,12 @@ static void strike(ServerWorld* world, const WeatherTypeDefinition* def)
     }
 
     const auto& transform = registry.get<Transform>(target->player);
-    auto origin = utils::to_fvec(transform.chunk) + transform.local;
+    auto point = weather::to_point(transform.chunk, transform.local);
 
     auto angle = random_float(world->weather_random) * std::numbers::pi_v<float> * 2.0f;
     auto distance = random_float(world->weather_random) * def->strike_radius;
-    auto x = static_cast<BlockPos::value_type>(std::floor(origin.x() + std::cos(angle) * distance));
-    auto z = static_cast<BlockPos::value_type>(std::floor(origin.z() + std::sin(angle) * distance));
+    auto x = point.x + static_cast<BlockPos::value_type>(std::floor(std::cos(angle) * distance));
+    auto z = point.z + static_cast<BlockPos::value_type>(std::floor(std::sin(angle) * distance));
 
     // Only strike where the field has a storm
     // patch and the point still belongs to the same type
@@ -211,12 +223,17 @@ static void strike(ServerWorld* world, const WeatherTypeDefinition* def)
     auto& state = world->weather();
     auto& allowed = definition.weather;
 
-    if(state.coverage(allowed, static_cast<float>(x), static_cast<float>(z), world->weather_tick) < STRIKE_COVERAGE) {
+    WeatherPoint strike_point;
+    strike_point.x = x;
+    strike_point.z = z;
+
+    if(state.coverage(allowed, strike_point, world->weather_tick) < STRIKE_COVERAGE) {
         return;
     }
 
     auto column = utils::column_probe_slow(world, BlockPosXZ(x, z));
-    auto y = static_cast<BlockPos::value_type>(origin.y());
+    auto eye = utils::to_block(transform.chunk, transform.local.cast<LocalPos::value_type>());
+    auto y = eye.y();
 
     if(column.is_valid()) {
         y = column.surface_y + 1;
@@ -236,7 +253,7 @@ static void update_world(ServerWorld* world)
     auto& allowed = definition.weather;
 
     auto center = player_center(world);
-    auto def = weather_registry::find_definition(state.type_at(allowed, center.x(), center.y(), world->weather_tick));
+    auto def = weather_registry::find_definition(state.type_at(allowed, center, world->weather_tick));
 
     if(def == nullptr) {
         return;

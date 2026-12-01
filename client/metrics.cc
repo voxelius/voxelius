@@ -18,6 +18,7 @@
 #include "shared/world/light_storage.hh"
 #include "shared/world/precip.hh"
 #include "shared/world/precip_registry.hh"
+#include "shared/world/weather.hh"
 #include "shared/world/weather_registry.hh"
 #include "shared/world/world.hh"
 #include "shared/world/world_clock.hh"
@@ -379,15 +380,17 @@ static void compose_target(void)
         auto block_name = block_registry::name_of(block_hit->id);
         auto block_text = identifier_string(block_name);
 
-        push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Looking at: %.*s (%" PRId64 " %" PRId64 " %" PRId64 ")",
-            static_cast<int>(block_text.size()), block_text.data(), block_hit->block_pos.x(), block_hit->block_pos.y(),
+        auto hit_text = std::format("{} ({} {} {})", block_text, block_hit->block_pos.x(), block_hit->block_pos.y(),
             block_hit->block_pos.z());
+
+        push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Looking at: %s", hit_text.c_str());
         return;
     }
 
     if(auto entity_hit = std::get_if<physics::EntityHit>(&player_target::hit)) {
-        push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Looking at: entity #%" PRIu64,
-            static_cast<std::uint64_t>(entity_hit->entity));
+        auto entity_id = static_cast<std::uint64_t>(entity_hit->entity);
+
+        push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Looking at: entity #%" PRIu64, entity_id);
         return;
     }
 }
@@ -411,9 +414,23 @@ static void compose_player(void)
     auto& transform = registry.get<Transform_Intr>(globals::player);
     auto& velocity = registry.get<Velocity_Intr>(globals::player);
 
-    auto world_pos = utils::to_fvec(transform.chunk, transform.local);
-    auto block_pos = utils::to_block(transform.chunk, transform.local.cast<LocalPos::value_type>());
+    auto local_floor = transform.local.array().floor().matrix();
+    auto local_frac = transform.local - local_floor;
+
+    auto block_pos = utils::to_block(transform.chunk, local_floor.cast<LocalPos::value_type>());
     auto chunk_pos = utils::to_chunk(block_pos);
+
+    auto frac_x = local_frac.x();
+    auto frac_y = local_frac.y();
+    auto frac_z = local_frac.z();
+
+    auto block_x = block_pos.x();
+    auto block_y = block_pos.y();
+    auto block_z = block_pos.z();
+
+    auto milli_x = static_cast<int>(frac_x * 1000.0f);
+    auto milli_y = static_cast<int>(frac_y * 1000.0f);
+    auto milli_z = static_cast<int>(frac_z * 1000.0f);
 
     auto& chunks = globals::world->chunks();
     auto& chunk_registry = globals::world->chunk_registry();
@@ -426,24 +443,25 @@ static void compose_player(void)
     auto loaded_chunks = static_cast<std::size_t>(chunks.size());
     auto pending_meshes = chunk_mesher::backlog;
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "C: %zu/%zu (+%zu)", meshed_chunks, loaded_chunks, pending_meshes);
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "XYZ: %.5f / %.5f / %.5f", world_pos.x(), world_pos.y(), world_pos.z());
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Block: %" PRId64 " %" PRId64 " %" PRId64, block_pos.x(), block_pos.y(),
-        block_pos.z());
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Chunk: %d %d %d in %.*s", chunk_pos.x(), chunk_pos.y(), chunk_pos.z(),
-        static_cast<int>(world_id.size()), world_id.data());
+    auto xyz_text = std::format("{}.{:03} / {}.{:03} / {}.{:03}", block_x, milli_x, block_y, milli_y, block_z, milli_z);
+    auto chunk_text = std::format("{} {} {} in {}", chunk_pos.x(), chunk_pos.y(), chunk_pos.z(), world_id);
 
-    auto yaw = utils::degrees(std::atan2(-client_camera::forward.x(), client_camera::forward.z()));
-    auto pitch = -utils::degrees(std::asin(std::clamp(client_camera::forward.y(), -1.0f, 1.0f)));
-    auto wrapped = std::fmod(yaw + 360.0f, 360.0f);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "C: %zu/%zu (+%zu)", meshed_chunks, loaded_chunks, pending_meshes);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "XYZ: %s", xyz_text.c_str());
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Block: %" PRId64 " %" PRId64 " %" PRId64, block_x, block_y, block_z);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Chunk: %s", chunk_text.c_str());
+
+    auto heading = std::atan2(-client_camera::forward.x(), client_camera::forward.z());
+    auto pitch_sine = std::clamp(client_camera::forward.y(), -1.0f, 1.0f);
+    auto wrapped = utils::degrees(utils::wrap_angle_360(heading));
+    auto pitch = -utils::degrees(std::asin(pitch_sine));
     auto cardinal = static_cast<std::size_t>(std::lround(wrapped / 90.0f)) % 4;
 
     auto cardinal_name = CARDINAL_NAMES[cardinal];
     auto cardinal_axis = CARDINAL_AXES[cardinal];
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Facing: %.*s (Towards %.*s) (%.1f / %.1f)",
-        static_cast<int>(cardinal_name.size()), cardinal_name.data(), static_cast<int>(cardinal_axis.size()), cardinal_axis.data(), wrapped,
-        pitch);
+    auto facing_text = std::format("{} (Towards {}) ({:.1f} / {:.1f})", cardinal_name, cardinal_axis, wrapped, pitch);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Facing: %s", facing_text.c_str());
 
     auto sky_light = static_cast<unsigned>(BLOCK_LIGHT_MIN);
     auto block_light = static_cast<unsigned>(BLOCK_LIGHT_MIN);
@@ -454,14 +472,15 @@ static void compose_player(void)
         block_light = static_cast<unsigned>(chunk->get_light(local_pos, LIGHT_BLOCK));
     }
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "Light: %u (%u sky, %u block)", std::max(sky_light, block_light), sky_light,
-        block_light);
+    auto light = std::max(sky_light, block_light);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "Light: %u (%u sky, %u block)", light, sky_light, block_light);
 
     auto biome = globals::world->biome(block_pos);
     auto biome_name = biome_registry::name_of(biome);
     auto biome_text = identifier_string(biome_name);
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Biome: %.*s", static_cast<int>(biome_text.size()), biome_text.data());
+    auto biome_size = static_cast<int>(biome_text.size());
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Biome: %.*s", biome_size, biome_text.data());
 
     auto day_length = server_vars::day_length_ticks();
     auto phase = world_clock::phase(globals::world->daylight_tick, day_length);
@@ -478,23 +497,27 @@ static void compose_player(void)
     auto& weather_state = globals::world->weather();
     auto weather_tick = globals::world->weather_tick;
 
-    auto weather_type = weather_state.type_at(definition.weather, world_pos.x(), world_pos.z(), weather_tick);
-    auto coverage = weather_state.coverage(definition.weather, world_pos.x(), world_pos.z(), weather_tick);
+    WeatherPoint point;
+    point.x = block_pos.x();
+    point.z = block_pos.z();
+    point.fx = frac_x;
+    point.fz = frac_z;
+
+    auto weather_type = weather_state.type_at(definition.weather, point, weather_tick);
+    auto coverage = weather_state.coverage(definition.weather, point, weather_tick);
     auto weather_name = weather_registry::name_of(weather_type);
     auto weather_text = identifier_string(weather_name);
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Weather: %.*s (%.0f%%)", static_cast<int>(weather_text.size()),
-        weather_text.data(), 100.0f * coverage);
+    auto weather_size = static_cast<int>(weather_text.size());
+    auto coverage_percent = 100.0f * coverage;
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Weather: %.*s (%.0f%%)", weather_size, weather_text.data(), coverage_percent);
 
-    auto precip_context = precip::context(globals::world, definition.weather, world_pos.x(), world_pos.z());
-    auto precip_selection = precip::select(globals::world, precip_context, world_pos.x(), world_pos.y(), world_pos.z());
+    auto precip_context = precip::context(globals::world, definition.weather, block_pos.x(), block_pos.z());
+    auto precip_selection = precip::select(globals::world, precip_context, block_pos);
     auto precip_name = precip_registry::name_of(precip_selection.type);
     auto precip_text = identifier_string(precip_name);
 
-    auto column_x = static_cast<int>(std::floor(world_pos.x()));
-    auto column_z = static_cast<int>(std::floor(world_pos.z()));
-
-    auto column = columns::find(BlockPosXZ(column_x, column_z));
+    auto column = columns::find(BlockPosXZ(block_pos.x(), block_pos.z()));
     auto column_text = std::array<char, 64> {};
 
     if(column == nullptr) {
@@ -507,14 +530,17 @@ static void compose_player(void)
         std::snprintf(column_text.data(), column_text.size(), "surface=%s liquid=%s", surface_text.data(), liquid_text.data());
     }
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "PrecipFront: %.*s (%.0f%%) %s", static_cast<int>(precip_text.size()),
-        precip_text.data(), 100.0f * precip_selection.effective_intensity, column_text.data());
+    auto front_text = std::format("{} ({:.0f}%) {}", precip_text, 100.0f * precip_selection.effective_intensity, column_text.data());
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "PrecipFront: %s", front_text.c_str());
 
-    auto horizontal = Eigen::Vector2f(velocity.value.x(), velocity.value.z());
+    auto velocity_x = velocity.value.x();
+    auto velocity_y = velocity.value.y();
+    auto velocity_z = velocity.value.z();
+
+    auto horizontal = Eigen::Vector2f(velocity_x, velocity_z);
     auto speed = horizontal.norm();
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "Vel: %.2f %.2f %.2f (%.1f m/s)", velocity.value.x(), velocity.value.y(),
-        velocity.value.z(), speed);
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, true, "Vel: %.2f %.2f %.2f (%.1f m/s)", velocity_x, velocity_y, velocity_z, speed);
 
     compose_target();
 }
@@ -523,7 +549,8 @@ static void compose_left(void)
 {
     s_left_used = 0;
 
-    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Voxelius %.*s", static_cast<int>(version::full.size()), version::full.data());
+    auto version_size = static_cast<int>(version::full.size());
+    push_line(s_lines_left, s_left_used, TEXT_COLOR, false, "Voxelius %.*s", version_size, version::full.data());
 
     auto framerate = 0.0f;
 
@@ -539,8 +566,8 @@ static void compose_left(void)
         auto lowest_ms = static_cast<float>(globals::peer->lowestRoundTripTime);
         auto jitter_ms = static_cast<float>(globals::peer->roundTripTimeVariance);
 
-        push_line(s_lines_left, s_left_used, ping_color(ping_ms), false, "Ping: %.0f ms (min %.0f, jitter %.0f)", ping_ms, lowest_ms,
-            jitter_ms);
+        auto ping_text = std::format("{:.0f} ms (min {:.0f}, jitter {:.0f})", ping_ms, lowest_ms, jitter_ms);
+        push_line(s_lines_left, s_left_used, ping_color(ping_ms), false, "Ping: %s", ping_text.c_str());
     }
 
     if(s_metrics.value() < LEVEL_PLAYER) {
@@ -578,8 +605,8 @@ static void compose_right(void)
     auto vertices = format_count(globals::num_draw_vertices);
     auto triangles = format_count(globals::num_draw_vertices / 3);
 
-    push_line(s_lines_right, s_right_used, TEXT_COLOR, false, "Draw: %zu DC, %s VTX, %s TRI", globals::num_draw_calls, vertices.data(),
-        triangles.data());
+    auto draw_text = std::format("{} DC, {} VTX, {} TRI", globals::num_draw_calls, vertices.data(), triangles.data());
+    push_line(s_lines_right, s_right_used, TEXT_COLOR, false, "Draw: %s", draw_text.c_str());
 
     if(s_metrics.value() < LEVEL_NETWORK) {
         return;

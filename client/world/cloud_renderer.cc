@@ -34,8 +34,8 @@ constexpr static float CLOUD_NEAR_PLANE = 1.0f;
 constexpr static float CLOUD_DEPTH_MARGIN = 1024.0f;
 
 struct CloudDrift final {
-    Eigen::Vector2f anchor { Eigen::Vector2f::Zero() };
-    Eigen::Vector2f drift_offset { Eigen::Vector2f::Zero() };
+    WeatherPoint anchor;
+    WeatherPoint offset;
     bool anchored { false };
 };
 
@@ -59,14 +59,12 @@ static gui::CheckBox s_clouds_gui;
 static ShaderProgram s_program;
 static std::size_t su_CloudViewProjection;
 static std::size_t su_CameraOrigin;
-static std::size_t su_DeckCenter;
 static std::size_t su_WindOffset;
 static std::size_t su_SunDirection;
 static std::size_t su_SunColor;
 static std::size_t su_SkyColor;
 static std::size_t su_HazeColor;
 static std::size_t su_HazeRange;
-static std::size_t su_CameraPosition;
 static std::size_t su_FadeDistance;
 static std::size_t su_BlendRange;
 static std::size_t su_DepthBias;
@@ -79,10 +77,11 @@ static CloudMesh s_meshes[2];
 static std::size_t s_front;
 static std::vector<CloudGroup> s_groups;
 static CloudDrift s_drift;
-static Eigen::Vector2f s_last_build_offset;
+static WeatherPoint s_last_build_offset;
 static std::uint64_t s_state_signature;
 static std::uint64_t s_generation;
-static Eigen::Vector3f s_last_build_center { Eigen::Vector3f::Zero() };
+static ChunkPos s_last_build_chunk;
+static Eigen::Vector3f s_last_build_local { Eigen::Vector3f::Zero() };
 static unsigned s_last_cloud_range { 0 };
 static bool s_building { false };
 static bool s_rebuild_requested { false };
@@ -91,9 +90,25 @@ static float s_build_cooldown;
 float cloud_renderer::z_near = CLOUD_NEAR_PLANE;
 float cloud_renderer::z_far = CLOUD_NEAR_PLANE + CLOUD_DEPTH_MARGIN;
 
-static Eigen::Vector3f camera_world_position(void)
+static void drift_advance(WeatherPoint& point, float dx, float dz)
 {
-    return utils::to_fvec(client_camera::chunk) + client_camera::local;
+    auto whole_x = std::floor(dx);
+    auto whole_z = std::floor(dz);
+
+    point.x += static_cast<std::int64_t>(whole_x);
+    point.z += static_cast<std::int64_t>(whole_z);
+    point.fx += dx - whole_x;
+    point.fz += dz - whole_z;
+
+    if(point.fx >= 1.0f) {
+        point.fx -= 1.0f;
+        point.x += 1;
+    }
+
+    if(point.fz >= 1.0f) {
+        point.fz -= 1.0f;
+        point.z += 1;
+    }
 }
 
 static void upload_mesh(const CloudMesh& mesh, std::size_t slot)
@@ -126,16 +141,22 @@ static bool needs_rebuild(void)
         return true;
     }
 
-    if((camera_world_position() - s_last_build_center).norm() > cloud_field::fine_cell_blocks() * 4.0f) {
+    auto camera_delta = utils::to_relative(s_last_build_chunk, client_camera::chunk, client_camera::local - s_last_build_local);
+
+    if(camera_delta.norm() > cloud_field::fine_cell_blocks() * 4.0f) {
         return true;
     }
 
-    if((s_drift.drift_offset - s_last_build_offset).norm() > cloud_field::fine_cell_blocks() * 2.0f) {
+    auto drift_delta = weather::delta(s_drift.offset, s_last_build_offset);
+    auto drift_length = Eigen::Vector2f(static_cast<float>(drift_delta.x) + drift_delta.fx,
+        static_cast<float>(drift_delta.z) + drift_delta.fz);
+
+    if(drift_length.norm() > cloud_field::fine_cell_blocks() * 2.0f) {
         return true;
     }
 
-    // The deck is sampled in the anchor frame, so its pattern only changes
-    // on a reseed; the drift is covered by the offset above
+    // The deck is sampled from the seed and the eased drift, so the pattern
+    // itself only changes on a reseed; the drift is covered by the offset above
     return s_state_signature != globals::world->weather().seed();
 }
 
@@ -151,16 +172,18 @@ static void advance_wind_offsets(void)
     auto& drift = s_drift;
 
     if(!drift.anchored) {
-        drift.anchor = field_drift - drift.drift_offset;
+        drift.anchor = weather::delta(field_drift, drift.offset);
         drift.anchored = true;
     }
 
     // A jump of the weather clock, such as a forced front, must not teleport the deck across the sky; a
     // short ease turns it into a slide. Ordinary drift moves at a
     // couple of blocks per second, so the lag this adds is under a block
-    auto target = field_drift - drift.anchor;
+    auto target = weather::delta(field_drift, drift.anchor);
+    auto lag_x = static_cast<float>(target.x - drift.offset.x) + (target.fx - drift.offset.fx);
+    auto lag_z = static_cast<float>(target.z - drift.offset.z) + (target.fz - drift.offset.fz);
 
-    drift.drift_offset += (target - drift.drift_offset) * step;
+    drift_advance(drift.offset, lag_x * step, lag_z * step);
 }
 
 static void update_depth_range(float radius)
@@ -189,7 +212,7 @@ static Eigen::Matrix4f cloud_view_projection(void)
 
 static void submit_build(void)
 {
-    auto camera_position = camera_world_position();
+    auto camera_y = static_cast<float>(utils::to_block(client_camera::chunk).y()) + client_camera::local.y();
     auto radius = std::min(static_cast<float>(constant::CHUNK_SIZE * client_camera::cloud_range.value()), cloud_field::max_radius_blocks());
 
     update_depth_range(radius);
@@ -199,22 +222,24 @@ static void submit_build(void)
     CloudInput input {};
     input.state = globals::world->weather();
     input.allowed = definition.weather;
+    input.chunk = client_camera::chunk;
+    input.local = client_camera::local;
     input.anchor = s_drift.anchor;
-    input.drift_offset = s_drift.drift_offset;
-    input.center = camera_position;
+    input.drift = s_drift.offset;
     input.radius = radius;
 
-    s_last_build_offset = s_drift.drift_offset;
+    s_last_build_offset = s_drift.offset;
+    s_last_build_chunk = client_camera::chunk;
+    s_last_build_local = client_camera::local;
 
     s_groups.clear();
-    cloud_field::collect_groups(camera_position.y(), s_groups);
+    cloud_field::collect_groups(camera_y, s_groups);
 
     // Far decks first: clouds blend, so the order is what makes overlapping layers stack correctly
     std::sort(s_groups.begin(), s_groups.end(), [](const CloudGroup& a, const CloudGroup& b) {
         return a.distance > b.distance;
     });
 
-    s_last_build_center = camera_position;
     s_last_cloud_range = client_camera::cloud_range.value();
     s_state_signature = globals::world->weather().seed();
     s_rebuild_requested = false;
@@ -280,14 +305,12 @@ void cloud_renderer::init(void)
 
     su_CloudViewProjection = s_program.add_uniform("u_CloudViewProjection");
     su_CameraOrigin = s_program.add_uniform("u_CameraOrigin");
-    su_DeckCenter = s_program.add_uniform("u_DeckCenter");
     su_WindOffset = s_program.add_uniform("u_WindOffset");
     su_SunDirection = s_program.add_uniform("u_SunDirection");
     su_SunColor = s_program.add_uniform("u_SunColor");
     su_SkyColor = s_program.add_uniform("u_SkyColor");
     su_HazeColor = s_program.add_uniform("u_HazeColor");
     su_HazeRange = s_program.add_uniform("u_HazeRange");
-    su_CameraPosition = s_program.add_uniform("u_CameraPosition");
     su_FadeDistance = s_program.add_uniform("u_FadeDistance");
     su_BlendRange = s_program.add_uniform("u_BlendRange");
     su_DepthBias = s_program.add_uniform("u_DepthBias");
@@ -359,8 +382,11 @@ void cloud_renderer::render(void)
     }
 
     auto cloud_projection = cloud_view_projection();
-    auto camera_origin = utils::to_fvec(client_camera::chunk);
-    auto camera_position = camera_world_position();
+
+    auto camera_frame = utils::to_block(client_camera::chunk) - mesh.frame;
+    auto wind = weather::delta(s_drift.offset, mesh.drift);
+    Eigen::Vector3f camera_origin = camera_frame.cast<float>();
+    auto wind_offset = Eigen::Vector3f(static_cast<float>(wind.x) + wind.fx, 0.0f, static_cast<float>(wind.z) + wind.fz);
 
     auto sun_direction = skybox::sun_direction;
     auto sun_color = Eigen::Vector3f(skybox::sun_tint * (skybox::sun_strength * 1.5f));
@@ -381,7 +407,6 @@ void cloud_renderer::render(void)
     glUniform3fv(s_program.uniforms[su_SkyColor].location, 1, sky_color.data());
     glUniform3fv(s_program.uniforms[su_HazeColor].location, 1, haze_color.data());
     glUniform2f(s_program.uniforms[su_HazeRange].location, haze_start, haze_end);
-    glUniform3fv(s_program.uniforms[su_CameraPosition].location, 1, camera_position.data());
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -397,8 +422,7 @@ void cloud_renderer::render(void)
     for(const auto& batch : mesh.batches) {
         auto offset = reinterpret_cast<const void*>(batch.index_offset * sizeof(std::uint32_t));
 
-        glUniform2fv(s_program.uniforms[su_DeckCenter].location, 1, batch.center.data());
-        glUniform3f(s_program.uniforms[su_WindOffset].location, s_drift.drift_offset.x(), 0.0f, s_drift.drift_offset.y());
+        glUniform3fv(s_program.uniforms[su_WindOffset].location, 1, wind_offset.data());
         glUniform1f(s_program.uniforms[su_FadeDistance].location, batch.fade);
         glUniform2f(s_program.uniforms[su_BlendRange].location, batch.blend_start, batch.blend_width);
         glUniform1f(s_program.uniforms[su_DepthBias].location, batch.depth_bias);
@@ -417,7 +441,9 @@ void cloud_renderer::render(void)
 void cloud_renderer::reset(void)
 {
     s_drift = CloudDrift {};
-    s_last_build_offset = Eigen::Vector2f::Zero();
+    s_last_build_offset = WeatherPoint {};
+    s_last_build_chunk = ChunkPos::Zero();
+    s_last_build_local = Eigen::Vector3f::Zero();
     s_generation += 1;
     s_building = false;
     s_rebuild_requested = true;

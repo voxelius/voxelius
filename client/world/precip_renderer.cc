@@ -14,7 +14,6 @@
 #include "shared/constant.hh"
 #include "shared/globals.hh"
 #include "shared/utils/coord.hh"
-#include "shared/utils/weather.hh"
 #include "shared/world/biome_registry.hh"
 #include "shared/world/block_registry.hh"
 #include "shared/world/chunk.hh"
@@ -122,27 +121,28 @@ static bool is_surface(const World* world, const BlockPos& pos)
     return false;
 }
 
-static std::optional<int> surface_between(const World* world, int x, int z, int top, int bottom)
+static std::optional<int> surface_between(const World* world, BlockPos::value_type x, BlockPos::value_type z, BlockPos::value_type top,
+    BlockPos::value_type bottom)
 {
     for(auto y = top; y >= bottom; --y) {
         if(is_surface(world, BlockPos(x, y, z))) {
-            return y;
+            return static_cast<int>(y);
         }
     }
 
     return std::nullopt;
 }
 
-static float column_phase(int x, int z, std::uint32_t seed)
+static float column_phase(BlockPos::value_type x, BlockPos::value_type z, std::uint32_t seed)
 {
-    return utils::weather_cell(x, z, seed ^ PHASE_SALT) * V_PHASE_RANGE;
+    return weather::cell(x, z, seed ^ PHASE_SALT) * V_PHASE_RANGE;
 }
 
 // The same cell hash gives every column a slightly different fall
 // rate, so a sheet of rain does not move as one piece
-static float column_speed(int x, int z, std::uint32_t seed)
+static float column_speed(BlockPos::value_type x, BlockPos::value_type z, std::uint32_t seed)
 {
-    return 0.75f + 0.5f * utils::weather_cell(x, z, seed ^ SPEED_SALT);
+    return 0.75f + 0.5f * weather::cell(x, z, seed ^ SPEED_SALT);
 }
 
 // The render runs faster than the tick, so the scroll runs ahead of the last
@@ -200,30 +200,28 @@ static void build_columns(const World* world, const Eigen::Vector3f& camera)
 
     auto radius = static_cast<int>(s_radius.value());
 
-    auto origin_x = client_camera::chunk.x() << constant::CHUNK_SIZE_LOG2;
-    auto origin_y = client_camera::chunk.y() << constant::CHUNK_SIZE_LOG2;
-    auto origin_z = client_camera::chunk.z() << constant::CHUNK_SIZE_LOG2;
+    auto origin = utils::to_block(client_camera::chunk);
 
-    auto base_x = static_cast<int>(std::floor(camera.x()));
-    auto base_y = static_cast<int>(std::floor(camera.y()));
-    auto base_z = static_cast<int>(std::floor(camera.z()));
+    auto base_x = static_cast<std::int64_t>(std::floor(camera.x()));
+    auto base_y = static_cast<std::int64_t>(std::floor(camera.y()));
+    auto base_z = static_cast<std::int64_t>(std::floor(camera.z()));
 
-    auto world_eye_y = static_cast<float>(origin_y + base_y);
+    auto world_eye_y = static_cast<float>(origin.y() + base_y);
 
     auto& weather_state = world->weather();
     auto seed = static_cast<std::uint32_t>(weather_state.seed());
 
     auto tick_seconds = scroll_seconds();
 
-    auto scan_top = origin_y + base_y + radius;
-    auto scan_bottom = origin_y + base_y - 2 * radius;
+    auto scan_top = origin.y() + base_y + radius;
+    auto scan_bottom = origin.y() + base_y - 2 * radius;
 
     for(auto dz = -radius; dz <= radius; dz += 1) {
         for(auto dx = -radius; dx <= radius; dx += 1) {
-            auto world_x = origin_x + base_x + dx;
-            auto world_z = origin_z + base_z + dz;
+            auto world_x = origin.x() + base_x + dx;
+            auto world_z = origin.z() + base_z + dz;
 
-            auto world_surface = static_cast<std::int64_t>(origin_y + base_y);
+            auto world_surface = origin.y() + base_y;
             auto column_data = columns::find(BlockPosXZ(world_x, world_z));
 
             if(column_data && column_data->surface_y != Column::UNSET) {
@@ -246,7 +244,7 @@ static void build_columns(const World* world, const Eigen::Vector3f& camera)
                 continue;
             }
 
-            auto ctx = precip::context(world, allowed, static_cast<float>(world_x), static_cast<float>(world_z));
+            auto ctx = precip::context(world, allowed, world_x, world_z);
 
             if(ctx.definition == nullptr || ctx.effective_intensity < MIN_INTENSITY) {
                 continue;
@@ -274,7 +272,7 @@ static void build_columns(const World* world, const Eigen::Vector3f& camera)
             }
 
             // The cell hash keeps the thinned set stable between frames
-            if(utils::weather_cell(world_x, world_z, seed) >= probability) {
+            if(weather::cell(world_x, world_z, seed) >= probability) {
                 continue;
             }
 
@@ -286,8 +284,8 @@ static void build_columns(const World* world, const Eigen::Vector3f& camera)
 
             auto local_x = static_cast<float>(base_x + dx) + 0.5f;
             auto local_z = static_cast<float>(base_z + dz) + 0.5f;
-            auto local_bottom = world_bottom - static_cast<float>(origin_y);
-            auto local_top = world_top - static_cast<float>(origin_y);
+            auto local_bottom = world_bottom - static_cast<float>(origin.y());
+            auto local_top = world_top - static_cast<float>(origin.y());
 
             if(local_top <= local_bottom) {
                 continue;
@@ -552,8 +550,8 @@ void precip_renderer::render(void)
 
     // The field is sampled per column, so the point under the camera only gates
     // the pass: a fringe this weak cannot put a visible drop into the volume
-    auto world_position = utils::to_fvec(client_camera::chunk) + client_camera::local;
-    auto camera_ctx = precip::context(world, definition.weather, world_position.x(), world_position.z());
+    auto camera_point = weather::to_point(client_camera::chunk, client_camera::local);
+    auto camera_ctx = precip::context(world, definition.weather, camera_point.x, camera_point.z);
 
     if(camera_ctx.definition == nullptr || camera_ctx.effective_intensity < MIN_INTENSITY) {
         return;

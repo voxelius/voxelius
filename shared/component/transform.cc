@@ -6,26 +6,24 @@
 
 #include "shared/constant.hh"
 #include "shared/coord.hh"
-#include "shared/entity/class.hh"
 #include "shared/entity/component_map.hh"
 #include "shared/utils/coord.hh"
 #include "shared/utils/lua.hh"
 
-constexpr inline static bool update_component(unsigned dim, Transform& component)
+static bool update_component(unsigned dim, Transform& component)
 {
-    if(component.local[dim] >= constant::CHUNK_SIZE) {
-        component.local[dim] -= constant::CHUNK_SIZE;
-        component.chunk[dim] += 1;
-        return true;
+    auto chunks = std::floor(component.local[dim] / static_cast<float>(constant::CHUNK_SIZE));
+
+    if(chunks == 0.0f) {
+        return false;
     }
 
-    if(component.local[dim] < 0.0f) {
-        component.local[dim] += constant::CHUNK_SIZE;
-        component.chunk[dim] -= 1;
-        return true;
-    }
+    component.local[dim] -= chunks * static_cast<float>(constant::CHUNK_SIZE);
 
-    return false;
+    auto chunk = static_cast<std::int64_t>(component.chunk[dim]) + static_cast<std::int64_t>(chunks);
+    component.chunk[dim] = static_cast<ChunkPos::value_type>(chunk);
+
+    return true;
 }
 
 template<>

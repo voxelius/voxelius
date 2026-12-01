@@ -27,13 +27,13 @@ static std::optional<bool> force(lua_State* L)
         return std::nullopt;
     }
 
-    auto x = utils::opt_number(L, 2, 0.0);
+    auto x = utils::opt_integer(L, 2, 0);
 
     if(!x.has_value()) {
         return std::nullopt;
     }
 
-    auto z = utils::opt_number(L, 3, 0.0);
+    auto z = utils::opt_integer(L, 3, 0);
 
     if(!z.has_value()) {
         return std::nullopt;
@@ -49,10 +49,11 @@ static std::optional<bool> force(lua_State* L)
     auto& definition = world->definition();
     auto& weather_state = world->weather();
 
-    auto x_float = static_cast<float>(x.value());
-    auto z_float = static_cast<float>(z.value());
+    WeatherPoint point;
+    point.x = static_cast<BlockPos::value_type>(x.value());
+    point.z = static_cast<BlockPos::value_type>(z.value());
 
-    if(auto tick = weather_state.solve_force(definition.weather, type, x_float, z_float, world->weather_tick)) {
+    if(auto tick = weather_state.solve_force(definition.weather, type, point, world->weather_tick)) {
         world->weather_tick = tick.value();
         return true;
     }

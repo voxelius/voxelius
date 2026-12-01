@@ -209,11 +209,11 @@ void skybox::update(void)
     auto sun_vector = tilt_about_x(world_clock::sun_direction(s_phase), tilt);
     auto moon_vector = tilt_about_x(world_clock::sun_direction(s_phase + 0.5f), tilt);
 
-    Eigen::Vector3f world_position = utils::to_fvec(client_camera::chunk) + client_camera::local;
+    auto point = weather::to_point(client_camera::chunk, client_camera::local);
     auto& definition = globals::world->definition();
     auto& state = globals::world->weather();
     auto& allowed = definition.weather;
-    auto blend = state.blend(allowed, world_position.x(), world_position.z(), globals::world->weather_tick);
+    auto blend = state.blend(allowed, point, globals::world->weather_tick);
     auto visibility = std::clamp(blend.sky_visibility, 0.0f, 1.0f);
 
     // The sun and the moon need a clear sky more than the gradient does:

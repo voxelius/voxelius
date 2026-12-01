@@ -1,6 +1,7 @@
 #ifndef C4F8A2D6_5E19_4B70_9C83_A1D2F4B6C8E0
 #define C4F8A2D6_5E19_4B70_9C83_A1D2F4B6C8E0
 
+#include "shared/coord.hh"
 #include "shared/world/weather.hh"
 
 struct CloudRing final {
@@ -23,8 +24,8 @@ struct CloudDeck final {
     CloudBody body;
     const WeatherState* state;
     std::span<const weather_type_id> allowed;
-    Eigen::Vector2f anchor;
-    Eigen::Vector3f center;
+    WeatherPoint anchor;
+    WeatherPoint field;
     float cell;
     float height;
     float scale;
@@ -45,9 +46,10 @@ struct CloudGroup final {
 struct CloudInput final {
     WeatherState state;
     std::vector<weather_type_id> allowed;
-    Eigen::Vector2f anchor;
-    Eigen::Vector2f drift_offset;
-    Eigen::Vector3f center;
+    ChunkPos chunk;
+    Eigen::Vector3f local;
+    WeatherPoint anchor;
+    WeatherPoint drift;
     float radius;
 };
 
@@ -66,7 +68,7 @@ float fine_cell_blocks(void);
 namespace cloud_field
 {
 CloudDeck make_deck(const CloudInput& input, const CloudGroup& group, const CloudRing& ring);
-CloudColumn sample_column(const CloudDeck& deck, std::int32_t cell_x, std::int32_t cell_z);
+CloudColumn sample_column(const CloudDeck& deck, std::int64_t cell_x, std::int64_t cell_z);
 void collect_groups(float camera_y, std::vector<CloudGroup>& out);
 } // namespace cloud_field
 

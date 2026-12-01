@@ -15,7 +15,7 @@
 constexpr static float WEATHER_COOLING = 2.0f;
 constexpr static float WEATHER_SATURATION = 0.98f;
 
-static float weather_coverage_at(const World* world, float x, float z)
+static float weather_coverage_at(const World* world, BlockPos::value_type x, BlockPos::value_type z)
 {
     auto& definition = world->definition();
 
@@ -459,7 +459,7 @@ float World::get_temperature(const ChunkPos& cpos, const LocalPos& lpos) const
     auto coverage = 0.0f;
 
     if(is_exposed(this, bpos)) {
-        coverage = weather_coverage_at(this, static_cast<float>(bpos.x()), static_cast<float>(bpos.z()));
+        coverage = weather_coverage_at(this, bpos.x(), bpos.z());
     }
 
     return get_temperature_base(cpos, lpos) - WEATHER_COOLING * coverage; // TODO: add the season bias
@@ -518,7 +518,7 @@ float World::get_humidity(const ChunkPos& cpos, const LocalPos& lpos) const
     auto coverage = 0.0f;
 
     if(is_exposed(this, bpos)) {
-        coverage = weather_coverage_at(this, static_cast<float>(bpos.x()), static_cast<float>(bpos.z()));
+        coverage = weather_coverage_at(this, bpos.x(), bpos.z());
     }
 
     return std::clamp(base + (WEATHER_SATURATION - base) * coverage, 0.0f, 1.0f); // TODO: add the season bias

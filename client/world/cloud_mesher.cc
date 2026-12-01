@@ -2,6 +2,8 @@
 
 #include "client/world/cloud_mesher.hh"
 
+#include "shared/utils/coord.hh"
+
 static_assert(sizeof(CloudVertex) == 10 * sizeof(float), "CloudVertex must stay packed for the vertex layout");
 
 struct CloudSpan final {
@@ -103,19 +105,18 @@ static void push_exposed_sides(CloudMesh& mesh, const CloudColumn& column, const
 // A ring leaves the cells inside inner to the finer ring, but keeps two of its
 // own cells past that edge: the finer ring fades out over that band, so it
 // needs the coarser one already drawn under it
-static void fill_columns(const CloudDeck& deck, const CloudWindow& window, const Eigen::Vector3f& center, float inner,
-    std::vector<CloudColumn>& columns)
+static void fill_columns(const CloudDeck& deck, const CloudWindow& window, float inner, std::vector<CloudColumn>& columns)
 {
     for(std::size_t z = 0; z < window.cells_z; ++z) {
         for(std::size_t x = 0; x < window.cells_x; ++x) {
-            auto cell_x = window.min_x + static_cast<std::int32_t>(x);
-            auto cell_z = window.min_z + static_cast<std::int32_t>(z);
+            auto cell_x = window.min_x + static_cast<std::int64_t>(x);
+            auto cell_z = window.min_z + static_cast<std::int64_t>(z);
 
-            auto cell_center_x = deck.cell * (static_cast<float>(cell_x) + 0.5f);
-            auto cell_center_z = deck.cell * (static_cast<float>(cell_z) + 0.5f);
+            auto cell_center_x = static_cast<float>(cell_x - window.base_x) * deck.cell + window.phase_x;
+            auto cell_center_z = static_cast<float>(cell_z - window.base_z) * deck.cell + window.phase_z;
 
             auto handover = inner - deck.cell * 2.0f;
-            auto covered = std::abs(cell_center_x - center.x()) < handover && std::abs(cell_center_z - center.z()) < handover;
+            auto covered = std::abs(cell_center_x) < handover && std::abs(cell_center_z) < handover;
 
             if(inner > 0.0f && covered) {
                 continue;
@@ -137,14 +138,11 @@ static void mesh_column(CloudMesh& mesh, const CloudDeck& deck, const CloudWindo
         return;
     }
 
-    auto base_y = deck.body.height;
-    auto grid_x = (static_cast<float>(window.min_x + static_cast<std::int32_t>(x)) + 0.5f) * deck.cell;
-    auto grid_z = (static_cast<float>(window.min_z + static_cast<std::int32_t>(z)) + 0.5f) * deck.cell;
-
-    auto x0 = grid_x - deck.cell * 0.5f;
-    auto x1 = grid_x + deck.cell * 0.5f;
-    auto z0 = grid_z - deck.cell * 0.5f;
-    auto z1 = grid_z + deck.cell * 0.5f;
+    auto base_y = deck.body.height - static_cast<float>(window.frame_y);
+    auto x0 = static_cast<float>(window.min_x + static_cast<std::int64_t>(x) - window.base_x) * deck.cell + window.phase_x;
+    auto x1 = x0 + deck.cell;
+    auto z0 = static_cast<float>(window.min_z + static_cast<std::int64_t>(z) - window.base_z) * deck.cell + window.phase_z;
+    auto z1 = z0 + deck.cell;
 
     auto y_bottom = base_y + static_cast<float>(column.bottom) * deck.height;
     auto y_top = base_y + static_cast<float>(column.top) * deck.height;
@@ -194,18 +192,24 @@ static void mesh_column(CloudMesh& mesh, const CloudDeck& deck, const CloudWindo
         Eigen::Vector3f(0.0f, 0.0f, -1.0f), side_tint);
 }
 
-static CloudWindow make_window(const Eigen::Vector3f& center, float cell, float radius)
+static CloudWindow make_window(const CloudDeck& deck, const BlockPos& frame, float radius)
 {
-    auto min_x = static_cast<std::int32_t>(std::floor((center.x() - radius) / cell));
-    auto max_x = static_cast<std::int32_t>(std::floor((center.x() + radius) / cell));
-    auto min_z = static_cast<std::int32_t>(std::floor((center.z() - radius) / cell));
-    auto max_z = static_cast<std::int32_t>(std::floor((center.z() + radius) / cell));
+    auto cell = static_cast<BlockPos::value_type>(std::lround(deck.cell));
+    auto axis_x = weather::axis(deck.field.x, deck.field.fx, cell);
+    auto axis_z = weather::axis(deck.field.z, deck.field.fz, cell);
+
+    auto cells = static_cast<std::int64_t>(std::ceil(radius / deck.cell));
 
     CloudWindow window {};
-    window.min_x = min_x;
-    window.min_z = min_z;
-    window.cells_x = static_cast<std::size_t>(max_x - min_x + 1);
-    window.cells_z = static_cast<std::size_t>(max_z - min_z + 1);
+    window.base_x = axis_x.cell;
+    window.base_z = axis_z.cell;
+    window.frame_y = frame.y();
+    window.min_x = axis_x.cell - cells;
+    window.min_z = axis_z.cell - cells;
+    window.cells_x = static_cast<std::size_t>(2 * cells + 1);
+    window.cells_z = static_cast<std::size_t>(2 * cells + 1);
+    window.phase_x = (0.5f - axis_x.frac) * deck.cell;
+    window.phase_z = (0.5f - axis_z.frac) * deck.cell;
 
     return window;
 }
@@ -214,10 +218,10 @@ static void mesh_ring(CloudMesh& mesh, const CloudInput& input, const CloudGroup
     float fade)
 {
     auto deck = cloud_field::make_deck(input, group, ring);
-    auto window = make_window(deck.center, deck.cell, outer);
+    auto window = make_window(deck, mesh.frame, outer);
     auto columns = std::vector<CloudColumn>(window.cells_x * window.cells_z);
 
-    fill_columns(deck, window, deck.center, inner, columns);
+    fill_columns(deck, window, inner, columns);
 
     auto offset = mesh.indices.size();
 
@@ -241,7 +245,6 @@ static void mesh_ring(CloudMesh& mesh, const CloudInput& input, const CloudGroup
         CloudBatch batch {};
         batch.index_offset = offset;
         batch.index_count = count;
-        batch.center = Eigen::Vector2f(deck.center.x(), deck.center.z());
         batch.fade = fade;
         batch.blend_start = outer - blend_width;
         batch.blend_width = blend_width;
@@ -290,6 +293,8 @@ void cloud_mesher::build(const CloudInput& input, std::span<const CloudGroup> gr
     mesh.vertices.clear();
     mesh.indices.clear();
     mesh.batches.clear();
+    mesh.frame = utils::to_block(input.chunk, input.local.cast<LocalPos::value_type>());
+    mesh.drift = input.drift;
 
     for(const auto& group : groups) {
         mesh_layer(mesh, input, group);

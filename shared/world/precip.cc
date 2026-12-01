@@ -26,11 +26,15 @@ static float band(float value, float min, float max, float fade)
     return 1.0f;
 }
 
-PrecipContext precip::context(const World* world, std::span<const weather_type_id> allowed, float x, float z)
+PrecipContext precip::context(const World* world, std::span<const weather_type_id> allowed, std::int64_t x, std::int64_t z)
 {
     assert(world);
 
     auto& state = world->weather();
+
+    WeatherPoint point;
+    point.x = x;
+    point.z = z;
 
     PrecipContext result {};
 
@@ -39,7 +43,7 @@ PrecipContext precip::context(const World* world, std::span<const weather_type_i
             continue;
         }
 
-        auto coverage = state.coverage_of(allowed, def.id, x, z, world->weather_tick);
+        auto coverage = state.coverage_of(allowed, def.id, point, world->weather_tick);
 
         if(coverage > result.coverage) {
             result.front = def.id;
@@ -56,7 +60,7 @@ PrecipContext precip::context(const World* world, std::span<const weather_type_i
     return result;
 }
 
-PrecipSelection precip::select(const World* world, const PrecipContext& ctx, float x, float y, float z)
+PrecipSelection precip::select(const World* world, const PrecipContext& ctx, const BlockPos& pos)
 {
     assert(world);
 
@@ -64,19 +68,17 @@ PrecipSelection precip::select(const World* world, const PrecipContext& ctx, flo
         return {};
     }
 
-    BlockPos bpos;
-    bpos.x() = static_cast<BlockPos::value_type>(std::floor(x));
-    bpos.y() = static_cast<BlockPos::value_type>(std::floor(y));
-    bpos.z() = static_cast<BlockPos::value_type>(std::floor(z));
-
-    auto column = world->find_column(BlockPosXZ(bpos.x(), bpos.z()));
+    auto column = world->find_column(BlockPosXZ(pos.x(), pos.z()));
 
     // Nothing falls through a roof, and an unknown column counts as open sky
-    if(column && column->shelters(bpos.y())) {
+    if(column && column->shelters(pos.y())) {
         return {};
     }
 
-    return select(ctx, world->get_temperature(bpos), world->get_humidity_base(bpos));
+    auto temperature = world->get_temperature(pos);
+    auto humidity = world->get_humidity_base(pos);
+
+    return select(ctx, temperature, humidity);
 }
 
 PrecipSelection precip::select(const PrecipContext& ctx, float temperature, float humidity)

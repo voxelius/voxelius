@@ -46,8 +46,8 @@ struct PrecipSelection final {
 
 namespace precip
 {
-PrecipContext context(const World* world, std::span<const weather_type_id> allowed, float x, float z);
-PrecipSelection select(const World* world, const PrecipContext& ctx, float x, float y, float z);
+PrecipContext context(const World* world, std::span<const weather_type_id> allowed, std::int64_t x, std::int64_t z);
+PrecipSelection select(const World* world, const PrecipContext& ctx, const BlockPos& pos);
 PrecipSelection select(const PrecipContext& ctx, float temperature, float humidity);
 } // namespace precip
 

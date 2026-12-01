@@ -245,14 +245,14 @@ static cvar::status cmd_time_query(const cvar::Context&, std::span<const std::st
 
 static cvar::status cmd_weather_status(const cvar::Context&, std::span<const std::string_view>)
 {
-    auto position = utils::to_fvec(client_camera::chunk) + client_camera::local;
+    auto point = weather::to_point(client_camera::chunk, client_camera::local);
 
     auto& definition = globals::world->definition();
     auto& state = globals::world->weather();
     auto& allowed = definition.weather;
 
-    auto type = state.type_at(allowed, position.x(), position.z(), globals::world->weather_tick);
-    auto coverage = state.coverage(allowed, position.x(), position.z(), globals::world->weather_tick);
+    auto type = state.type_at(allowed, point, globals::world->weather_tick);
+    auto coverage = state.coverage(allowed, point, globals::world->weather_tick);
 
     std::string description = "none";
 

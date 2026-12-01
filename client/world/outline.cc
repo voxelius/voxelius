@@ -119,11 +119,9 @@ void outline::prepare(void)
 void outline::cube(const ChunkPos& cpos, const Eigen::Vector3f& fpos, const Eigen::Vector3f& size, float thickness,
     const Eigen::Vector4f& color)
 {
-    auto patch_cpos = cpos - client_camera::chunk;
+    auto world_position = utils::to_relative(client_camera::chunk, cpos, fpos);
 
     glLineWidth(thickness);
-
-    auto world_position = utils::to_fvec(patch_cpos, fpos);
 
     glUniform3fv(s_program.uniforms[su_WorldPosition].location, 1, world_position.data());
     glUniform4fv(s_program.uniforms[su_Modulate].location, 1, color.data());
@@ -137,11 +135,9 @@ void outline::cube(const ChunkPos& cpos, const Eigen::Vector3f& fpos, const Eige
 void outline::line(const ChunkPos& cpos, const Eigen::Vector3f& fpos, const Eigen::Vector3f& size, float thickness,
     const Eigen::Vector4f& color)
 {
-    auto patch_cpos = cpos - client_camera::chunk;
+    auto world_position = utils::to_relative(client_camera::chunk, cpos, fpos);
 
     glLineWidth(thickness);
-
-    auto world_position = utils::to_fvec(patch_cpos, fpos);
 
     glUniform3fv(s_program.uniforms[su_WorldPosition].location, 1, world_position.data());
     glUniform4fv(s_program.uniforms[su_Modulate].location, 1, color.data());

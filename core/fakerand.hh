@@ -1,7 +1,7 @@
 #ifndef D06DCD41_39DE_4E65_BE65_02337BB19A39
 #define D06DCD41_39DE_4E65_BE65_02337BB19A39
 
-// 09/13/26, 05:07 <PQCraft>    oh btw, @kirill lemme know if you if you have a specific
+// 09/13/26, 05:07 <PQCraft>    oh btw, @untodesu lemme know if you if you have a specific
 //                              need to take an index, turn it into a random looking id,
 //                              and turn that id back into an index
 // 09/13/26, 05:10 <PQCraft>    i needed it for the build system so i whipped this up

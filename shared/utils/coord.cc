@@ -6,6 +6,10 @@
 
 #include "shared/constant.hh"
 
+constexpr static int BLOCK_BITS = std::numeric_limits<BlockPos::value_type>::digits;
+constexpr static int CHUNK_BITS = std::numeric_limits<ChunkPos::value_type>::digits;
+static_assert(BLOCK_BITS >= CHUNK_BITS + static_cast<int>(constant::CHUNK_SIZE_LOG2), "BlockPos must hold a whole chunk");
+
 ChunkPos utils::to_chunk(const BlockPos& bpos)
 {
     ChunkPos cpos;
@@ -60,36 +64,22 @@ LocalPosXZ utils::to_local_xz(std::size_t index)
 
 BlockPos utils::to_block(const ChunkPos& cpos)
 {
-    BlockPos bpos;
-    bpos.x() = static_cast<BlockPos::value_type>(cpos.x() << constant::CHUNK_SIZE_LOG2);
-    bpos.y() = static_cast<BlockPos::value_type>(cpos.y() << constant::CHUNK_SIZE_LOG2);
-    bpos.z() = static_cast<BlockPos::value_type>(cpos.z() << constant::CHUNK_SIZE_LOG2);
-    return bpos;
+    return cpos.cast<BlockPos::value_type>() * static_cast<BlockPos::value_type>(constant::CHUNK_SIZE);
 }
 
 BlockPos utils::to_block(const ChunkPos& cpos, const LocalPos& lpos)
 {
-    BlockPos bpos;
-    bpos.x() = static_cast<BlockPos::value_type>(lpos.x()) + (static_cast<BlockPos::value_type>(cpos.x()) << constant::CHUNK_SIZE_LOG2);
-    bpos.y() = static_cast<BlockPos::value_type>(lpos.y()) + (static_cast<BlockPos::value_type>(cpos.y()) << constant::CHUNK_SIZE_LOG2);
-    bpos.z() = static_cast<BlockPos::value_type>(lpos.z()) + (static_cast<BlockPos::value_type>(cpos.z()) << constant::CHUNK_SIZE_LOG2);
-    return bpos;
+    return to_block(cpos) + lpos.cast<BlockPos::value_type>();
 }
 
 BlockPosXZ utils::to_block_xz(const ChunkPosXZ& cpos)
 {
-    BlockPosXZ bpos;
-    bpos[0] = static_cast<BlockPosXZ::value_type>(cpos[0] << constant::CHUNK_SIZE_LOG2);
-    bpos[1] = static_cast<BlockPosXZ::value_type>(cpos[1] << constant::CHUNK_SIZE_LOG2);
-    return bpos;
+    return cpos.cast<BlockPosXZ::value_type>() * static_cast<BlockPosXZ::value_type>(constant::CHUNK_SIZE);
 }
 
 BlockPosXZ utils::to_block_xz(const ChunkPosXZ& cpos, const LocalPosXZ& lpos)
 {
-    BlockPosXZ bpos;
-    bpos[0] = static_cast<BlockPosXZ::value_type>(lpos[0]) + (static_cast<BlockPosXZ::value_type>(cpos[0]) << constant::CHUNK_SIZE_LOG2);
-    bpos[1] = static_cast<BlockPosXZ::value_type>(lpos[1]) + (static_cast<BlockPosXZ::value_type>(cpos[1]) << constant::CHUNK_SIZE_LOG2);
-    return bpos;
+    return to_block_xz(cpos) + lpos.cast<BlockPosXZ::value_type>();
 }
 
 std::size_t utils::to_index(const LocalPos& lpos)
@@ -104,47 +94,35 @@ std::size_t utils::to_index_xz(const LocalPosXZ& lpos)
 
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const ChunkPos& cpos, const Eigen::Vector3f& fvec)
 {
+    auto delta = to_block(cpos) - to_block(pivot_cpos);
+
     Eigen::Vector3f rpos;
-    rpos.x() = static_cast<float>((cpos.x() - pivot_cpos.x()) << constant::CHUNK_SIZE_LOG2) + fvec.x();
-    rpos.y() = static_cast<float>((cpos.y() - pivot_cpos.y()) << constant::CHUNK_SIZE_LOG2) + fvec.y();
-    rpos.z() = static_cast<float>((cpos.z() - pivot_cpos.z()) << constant::CHUNK_SIZE_LOG2) + fvec.z();
+    rpos.x() = static_cast<float>(delta.x()) + fvec.x();
+    rpos.y() = static_cast<float>(delta.y()) + fvec.y();
+    rpos.z() = static_cast<float>(delta.z()) + fvec.z();
     return rpos;
 }
 
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const Eigen::Vector3f& pivot_fvec, const ChunkPos& cpos)
 {
+    auto delta = to_block(cpos) - to_block(pivot_cpos);
+
     Eigen::Vector3f rpos;
-    rpos.x() = static_cast<float>((cpos.x() - pivot_cpos.x()) << constant::CHUNK_SIZE_LOG2) - pivot_fvec.x();
-    rpos.y() = static_cast<float>((cpos.y() - pivot_cpos.y()) << constant::CHUNK_SIZE_LOG2) - pivot_fvec.y();
-    rpos.z() = static_cast<float>((cpos.z() - pivot_cpos.z()) << constant::CHUNK_SIZE_LOG2) - pivot_fvec.z();
+    rpos.x() = static_cast<float>(delta.x()) - pivot_fvec.x();
+    rpos.y() = static_cast<float>(delta.y()) - pivot_fvec.y();
+    rpos.z() = static_cast<float>(delta.z()) - pivot_fvec.z();
     return rpos;
 }
 
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const Eigen::Vector3f& pivot_fvec, const ChunkPos& cpos,
     const Eigen::Vector3f& fvec)
 {
-    Eigen::Vector3f rpos;
-    rpos.x() = static_cast<float>((cpos.x() - pivot_cpos.x()) << constant::CHUNK_SIZE_LOG2) + (fvec.x() - pivot_fvec.x());
-    rpos.y() = static_cast<float>((cpos.y() - pivot_cpos.y()) << constant::CHUNK_SIZE_LOG2) + (fvec.y() - pivot_fvec.y());
-    rpos.z() = static_cast<float>((cpos.z() - pivot_cpos.z()) << constant::CHUNK_SIZE_LOG2) + (fvec.z() - pivot_fvec.z());
-    return rpos;
-}
+    auto delta = to_block(cpos) - to_block(pivot_cpos);
 
-Eigen::Vector3f utils::to_fvec(const ChunkPos& cpos)
-{
     Eigen::Vector3f rpos;
-    rpos.x() = static_cast<float>(cpos.x() << constant::CHUNK_SIZE_LOG2);
-    rpos.y() = static_cast<float>(cpos.y() << constant::CHUNK_SIZE_LOG2);
-    rpos.z() = static_cast<float>(cpos.z() << constant::CHUNK_SIZE_LOG2);
-    return rpos;
-}
-
-Eigen::Vector3f utils::to_fvec(const ChunkPos& cpos, const Eigen::Vector3f& offset)
-{
-    Eigen::Vector3f rpos;
-    rpos.x() = offset.x() + static_cast<float>(cpos.x() << constant::CHUNK_SIZE_LOG2);
-    rpos.y() = offset.y() + static_cast<float>(cpos.y() << constant::CHUNK_SIZE_LOG2);
-    rpos.z() = offset.z() + static_cast<float>(cpos.z() << constant::CHUNK_SIZE_LOG2);
+    rpos.x() = static_cast<float>(delta.x()) + (fvec.x() - pivot_fvec.x());
+    rpos.y() = static_cast<float>(delta.y()) + (fvec.y() - pivot_fvec.y());
+    rpos.z() = static_cast<float>(delta.z()) + (fvec.z() - pivot_fvec.z());
     return rpos;
 }
 

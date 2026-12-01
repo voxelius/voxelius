@@ -24,8 +24,8 @@ static ChunkPosXZ region_of_xz(const ChunkPosXZ& cpos)
 
 static std::filesystem::path region_path(const ServerWorld* world, const ChunkPosXZ& region)
 {
-    auto ux = std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(region.x()));
-    auto uz = std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(region.y()));
+    auto ux = static_cast<std::uint32_t>(region.x());
+    auto uz = static_cast<std::uint32_t>(region.y());
     auto name = std::format("R{:08X}{:08X}.zcol", ux, uz);
     return world->root() / "slice" / name;
 }

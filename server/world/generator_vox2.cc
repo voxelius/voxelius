@@ -2,7 +2,7 @@
 
 #include "server/world/generator_vox2.hh"
 
-#include "core/utils/fakerand.hh"
+#include "core/fakerand.hh"
 #include "core/utils/interpolation.hh"
 #include "core/utils/yaml.hh"
 
@@ -566,7 +566,7 @@ static Vox2TerrainSample sample_terrain(Vox2State* state, BlockPos::value_type b
     return result;
 }
 
-static Vox2TerrainSample sample_cells(Vox2State* state, int cell_x, int cell_z)
+static Vox2TerrainSample sample_cells(Vox2State* state, BlockPos::value_type cell_x, BlockPos::value_type cell_z)
 {
     return sample_terrain(state, cell_x * CELL_SIZE, cell_z * CELL_SIZE);
 }
@@ -691,7 +691,8 @@ static int surface_slope(const ColumnSlice& columns, int local_x, int local_z)
     return slope;
 }
 
-static void build_column(Vox2State* state, ServerWorld* world, int chunk_x, int chunk_z, const BiomeChunk* chunk, ColumnData& out)
+static void build_column(Vox2State* state, ServerWorld* world, BlockPos::value_type chunk_x, BlockPos::value_type chunk_z,
+    const BiomeChunk* chunk, ColumnData& out)
 {
     assert(chunk);
     assert(world);
@@ -842,7 +843,11 @@ static void build_column(Vox2State* state, ServerWorld* world, int chunk_x, int 
         out.columns[i].liquid_y = sea_density <= 0.0f ? settings.sea_level : Column::UNSET;
     }
 
-    auto entropy_data = world->sample_entropy(ChunkPosXZ(chunk_x, chunk_z));
+    ChunkPosXZ entropy_pos;
+    entropy_pos.x() = static_cast<ChunkPosXZ::value_type>(chunk_x);
+    entropy_pos.y() = static_cast<ChunkPosXZ::value_type>(chunk_z);
+
+    auto entropy_data = world->sample_entropy(entropy_pos);
 
     for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
         auto lpos = utils::to_local_xz(i);

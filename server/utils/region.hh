@@ -19,9 +19,9 @@ struct std::hash<RegionKey> final {
     std::size_t operator()(const RegionKey& key) const
     {
         std::size_t value = 0;
-        value ^= key.pos.x() * 73856093;
-        value ^= key.pos.y() * 19349663;
-        value ^= key.pos.z() * 83492791;
+        value ^= static_cast<std::size_t>(key.pos.x()) * 73856093;
+        value ^= static_cast<std::size_t>(key.pos.y()) * 19349663;
+        value ^= static_cast<std::size_t>(key.pos.z()) * 83492791;
         value ^= reinterpret_cast<std::size_t>(key.world) * 2246822519;
         return value;
     }
