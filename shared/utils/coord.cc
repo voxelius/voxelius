@@ -94,7 +94,7 @@ std::size_t utils::to_index_xz(const LocalPosXZ& lpos)
 
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const ChunkPos& cpos, const Eigen::Vector3f& fvec)
 {
-    auto delta = to_block(cpos) - to_block(pivot_cpos);
+    auto delta = (to_block(cpos) - to_block(pivot_cpos)).eval();
 
     Eigen::Vector3f rpos;
     rpos.x() = static_cast<float>(delta.x()) + fvec.x();
@@ -105,7 +105,7 @@ Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const ChunkPos& c
 
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const Eigen::Vector3f& pivot_fvec, const ChunkPos& cpos)
 {
-    auto delta = to_block(cpos) - to_block(pivot_cpos);
+    auto delta = (to_block(cpos) - to_block(pivot_cpos)).eval();
 
     Eigen::Vector3f rpos;
     rpos.x() = static_cast<float>(delta.x()) - pivot_fvec.x();
@@ -117,7 +117,7 @@ Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const Eigen::Vect
 Eigen::Vector3f utils::to_relative(const ChunkPos& pivot_cpos, const Eigen::Vector3f& pivot_fvec, const ChunkPos& cpos,
     const Eigen::Vector3f& fvec)
 {
-    auto delta = to_block(cpos) - to_block(pivot_cpos);
+    auto delta = (to_block(cpos) - to_block(pivot_cpos)).eval();
 
     Eigen::Vector3f rpos;
     rpos.x() = static_cast<float>(delta.x()) + (fvec.x() - pivot_fvec.x());
