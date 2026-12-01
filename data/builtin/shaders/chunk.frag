@@ -59,7 +59,7 @@ void main(void)
 
 #if FOG_MODEL == 1
     float dist = length(vs_ViewPos);
-    float fog_factor = 1.0 - clamp((u_ViewDistance - dist) / (u_ViewDistance - 16.0), 0.0, 1.0);
+    float fog_factor = clamp(dist / u_ViewDistance, 0.0, 1.0);
     frag_Target.rgb = mix(frag_Target.rgb, u_FogColor, fog_factor);
 #elif FOG_MODEL == 2
     float dist = length(vs_ViewPos);
