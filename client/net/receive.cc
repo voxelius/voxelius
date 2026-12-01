@@ -213,9 +213,9 @@ static void on_world_timings(const packet::World_Timings& packet)
     }
 
     // The weather clock only jumps at a forced front, a rewind or a world
-    // switch; the deck is rebuilt for those instead of sliding to the field
+    // switch; the deck stays where it is on screen while it rebuilds
     if(weather_jump > constant::FIXED_TICKRATE) {
-        cloud_renderer::reset();
+        cloud_renderer::reset(true);
     }
 }
 
@@ -224,7 +224,7 @@ static void on_world_info(const packet::World_Info& packet)
     client_game::open_world(packet);
 
     columns::clear();
-    cloud_renderer::reset();
+    cloud_renderer::reset(false);
     skybox::set_star_seed(weather::star_seed(packet.weather_seed));
     skybox::snap();
 }

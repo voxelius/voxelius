@@ -39,6 +39,27 @@ struct CloudDrift final {
     bool anchored { false };
 };
 
+struct CloudSlots final {
+    CloudMesh meshes[2];
+    std::size_t front { 0 };
+    bool held { false };
+};
+
+struct CloudBaseline final {
+    WeatherPoint drift;
+    ChunkPos chunk { ChunkPos::Zero() };
+    Eigen::Vector3f local { Eigen::Vector3f::Zero() };
+    unsigned range { 0 };
+    std::uint64_t seed { 0 };
+};
+
+struct CloudBuild final {
+    std::uint64_t generation { 0 };
+    std::uint64_t in_flight { 0 };
+    bool requested { false };
+    float cooldown { 0.0f };
+};
+
 class CloudTask final : public Task {
 public:
     CloudTask(CloudInput input, const std::vector<CloudGroup>& groups, CloudMesh&& scratch, std::uint64_t generation);
@@ -73,19 +94,11 @@ static GLuint s_vao[2];
 static GLuint s_vbo[2];
 static GLuint s_ibo[2];
 
-static CloudMesh s_meshes[2];
-static std::size_t s_front;
-static std::vector<CloudGroup> s_groups;
+static CloudSlots s_deck;
+static CloudBaseline s_baseline;
+static CloudBuild s_build;
 static CloudDrift s_drift;
-static WeatherPoint s_last_build_offset;
-static std::uint64_t s_state_signature;
-static std::uint64_t s_generation;
-static ChunkPos s_last_build_chunk;
-static Eigen::Vector3f s_last_build_local { Eigen::Vector3f::Zero() };
-static unsigned s_last_cloud_range { 0 };
-static bool s_building { false };
-static bool s_rebuild_requested { false };
-static float s_build_cooldown;
+static std::vector<CloudGroup> s_groups;
 
 float cloud_renderer::z_near = CLOUD_NEAR_PLANE;
 float cloud_renderer::z_far = CLOUD_NEAR_PLANE + CLOUD_DEPTH_MARGIN;
@@ -113,12 +126,14 @@ static void drift_advance(WeatherPoint& point, float dx, float dz)
 
 static void upload_mesh(const CloudMesh& mesh, std::size_t slot)
 {
+    glBindVertexArray(s_vao[slot]);
     glBindBuffer(GL_ARRAY_BUFFER, s_vbo[slot]);
 
     if(mesh.vertices.empty()) {
         glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo[slot]);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
+        glBindVertexArray(0);
         return;
     }
 
@@ -129,25 +144,23 @@ static void upload_mesh(const CloudMesh& mesh, std::size_t slot)
 
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo[slot]);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_bytes, mesh.indices.data(), GL_DYNAMIC_DRAW);
+
+    glBindVertexArray(0);
 }
 
-static bool needs_rebuild(void)
+static bool baseline_changed(void)
 {
-    if(s_rebuild_requested) {
+    if(s_baseline.range != client_camera::cloud_range.value()) {
         return true;
     }
 
-    if(s_last_cloud_range != client_camera::cloud_range.value()) {
-        return true;
-    }
-
-    auto camera_delta = utils::to_relative(s_last_build_chunk, client_camera::chunk, client_camera::local - s_last_build_local);
+    auto camera_delta = utils::to_relative(s_baseline.chunk, client_camera::chunk, client_camera::local - s_baseline.local);
 
     if(camera_delta.norm() > cloud_field::fine_cell_blocks() * 4.0f) {
         return true;
     }
 
-    auto drift_delta = weather::delta(s_drift.offset, s_last_build_offset);
+    auto drift_delta = weather::delta(s_drift.offset, s_baseline.drift);
     auto drift_length = Eigen::Vector2f(static_cast<float>(drift_delta.x) + drift_delta.fx,
         static_cast<float>(drift_delta.z) + drift_delta.fz);
 
@@ -157,13 +170,21 @@ static bool needs_rebuild(void)
 
     // The deck is sampled from the seed and the eased drift, so the pattern
     // itself only changes on a reseed; the drift is covered by the offset above
-    return s_state_signature != globals::world->weather().seed();
+    return s_baseline.seed != globals::world->weather().seed();
+}
+
+static bool needs_rebuild(void)
+{
+    if(s_build.requested) {
+        return true;
+    }
+
+    return baseline_changed();
 }
 
 // The deck is sampled in the weather field and drawn with that field's drift, so the cubes keep the
 // shape the field gave them while the front travels. Driving the offset from the locally integrated
-// wind instead lets the two slowly disagree, and the
-// next rebuild then swaps a whole swath of the deck at once
+// wind instead lets the two slowly disagree, and the next rebuild then swaps a whole swath of the deck at once
 static void advance_wind_offsets(void)
 {
     auto step = 1.0f - std::exp(-WIND_EASE_PER_SECOND * std::min(globals::window_frametime, 0.1f));
@@ -228,9 +249,11 @@ static void submit_build(void)
     input.drift = s_drift.offset;
     input.radius = radius;
 
-    s_last_build_offset = s_drift.offset;
-    s_last_build_chunk = client_camera::chunk;
-    s_last_build_local = client_camera::local;
+    s_baseline.drift = input.drift;
+    s_baseline.chunk = input.chunk;
+    s_baseline.local = input.local;
+    s_baseline.range = client_camera::cloud_range.value();
+    s_baseline.seed = input.state.seed();
 
     s_groups.clear();
     cloud_field::collect_groups(camera_y, s_groups);
@@ -240,15 +263,12 @@ static void submit_build(void)
         return a.distance > b.distance;
     });
 
-    s_last_cloud_range = client_camera::cloud_range.value();
-    s_state_signature = globals::world->weather().seed();
-    s_rebuild_requested = false;
-    s_build_cooldown = BUILD_COOLDOWN_SECONDS;
+    s_build.cooldown = BUILD_COOLDOWN_SECONDS;
 
-    s_generation += 1;
-    s_building = true;
+    s_build.generation += 1;
+    s_build.in_flight = s_build.generation;
 
-    threading::submit<CloudTask>(std::move(input), s_groups, std::move(s_meshes[1 - s_front]), s_generation);
+    threading::submit<CloudTask>(std::move(input), s_groups, std::move(s_deck.meshes[1 - s_deck.front]), s_build.generation);
 }
 
 CloudTask::CloudTask(CloudInput input, const std::vector<CloudGroup>& groups, CloudMesh&& scratch, std::uint64_t generation)
@@ -273,24 +293,45 @@ void CloudTask::finalize(void)
 {
     ZoneScopedN("cloud_renderer::finalize");
 
-    s_building = false;
-
     // A build that started before a reset, or before a newer one, is dropped; the newer one brings the deck up to date
-    if(m_generation != s_generation) {
+    if(m_generation != s_build.generation) {
+        if(s_build.in_flight == m_generation) {
+            s_build.in_flight = 0;
+        }
+
+        // Nothing is on screen and no build runs, so the next frame must ask again
+        if(s_build.in_flight == 0 && s_deck.meshes[s_deck.front].batches.empty()) {
+            s_build.requested = true;
+        }
+
         return;
     }
 
+    s_build.in_flight = 0;
+    s_build.requested = false;
+
     // The build lands in the slot that is not on screen, so neither the mesh buffers
     // nor the GL buffers are freed or overwritten while the previous deck is still drawn
-    s_front = 1 - s_front;
-    s_meshes[s_front] = std::move(m_mesh);
+    s_deck.front = 1 - s_deck.front;
+    s_deck.held = false;
+    s_deck.meshes[s_deck.front] = std::move(m_mesh);
 
-    upload_mesh(s_meshes[s_front], s_front);
+    upload_mesh(s_deck.meshes[s_deck.front], s_deck.front);
 }
 
 void cloud_renderer::init(void)
 {
     update_depth_range(0.0f);
+
+    // A context rebuild drops the buffers the old meshes were uploaded to, so the deck starts empty
+    s_deck = CloudSlots {};
+    s_baseline = CloudBaseline {};
+    s_drift = CloudDrift {};
+
+    // The generation keeps counting, so a task from the old context cannot land
+    s_build.in_flight = 0;
+    s_build.requested = true;
+    s_build.cooldown = 0.0f;
 
     auto& r_clouds_binding = cvar::bind_var(s_clouds, "r_clouds");
     r_clouds_binding.set_help("Draw the cloud deck: 0 = off, 1 = on");
@@ -341,8 +382,8 @@ void cloud_renderer::init(void)
 void cloud_renderer::shutdown(void)
 {
     // A build still in flight must not upload into buffers that are about to go away
-    s_generation += 1;
-    s_building = false;
+    s_build.generation += 1;
+    s_build.in_flight = 0;
 
     for(std::size_t i = 0; i < 2; ++i) {
         glDeleteBuffers(1, &s_ibo[i]);
@@ -369,13 +410,13 @@ void cloud_renderer::render(void)
 
     advance_wind_offsets();
 
-    s_build_cooldown = std::max(s_build_cooldown - globals::window_frametime, 0.0f);
+    s_build.cooldown = std::max(s_build.cooldown - globals::window_frametime, 0.0f);
 
-    if(needs_rebuild() && !s_building && s_build_cooldown <= 0.0f) {
+    if(needs_rebuild() && s_build.in_flight == 0 && s_build.cooldown <= 0.0f) {
         submit_build();
     }
 
-    auto& mesh = s_meshes[s_front];
+    auto& mesh = s_deck.meshes[s_deck.front];
 
     if(mesh.batches.empty()) {
         return;
@@ -383,10 +424,17 @@ void cloud_renderer::render(void)
 
     auto cloud_projection = cloud_view_projection();
 
-    auto camera_frame = utils::to_block(client_camera::chunk) - mesh.frame;
+    // eval materialises the difference; without it the cast below reads a dead temporary
+    auto camera_frame = (utils::to_block(client_camera::chunk) - mesh.frame).eval();
     auto wind = weather::delta(s_drift.offset, mesh.drift);
     Eigen::Vector3f camera_origin = camera_frame.cast<float>();
-    auto wind_offset = Eigen::Vector3f(static_cast<float>(wind.x) + wind.fx, 0.0f, static_cast<float>(wind.z) + wind.fz);
+    Eigen::Vector3f wind_offset = Eigen::Vector3f(static_cast<float>(wind.x) + wind.fx, 0.0f, static_cast<float>(wind.z) + wind.fz);
+
+    if(s_deck.held) {
+        // The front mesh sits in the old anchor frame, so it waits
+        // where it was built instead of sliding to the new drift
+        wind_offset.setZero();
+    }
 
     auto sun_direction = skybox::sun_direction;
     auto sun_color = Eigen::Vector3f(skybox::sun_tint * (skybox::sun_strength * 1.5f));
@@ -416,8 +464,8 @@ void cloud_renderer::render(void)
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-    glBindVertexArray(s_vao[s_front]);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo[s_front]);
+    glBindVertexArray(s_vao[s_deck.front]);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo[s_deck.front]);
 
     for(const auto& batch : mesh.batches) {
         auto offset = reinterpret_cast<const void*>(batch.index_offset * sizeof(std::uint32_t));
@@ -438,19 +486,21 @@ void cloud_renderer::render(void)
     globals::num_draw_vertices += mesh.vertices.size();
 }
 
-void cloud_renderer::reset(void)
+void cloud_renderer::reset(bool keep_deck)
 {
     s_drift = CloudDrift {};
-    s_last_build_offset = WeatherPoint {};
-    s_last_build_chunk = ChunkPos::Zero();
-    s_last_build_local = Eigen::Vector3f::Zero();
-    s_generation += 1;
-    s_building = false;
-    s_rebuild_requested = true;
-    s_front = 0;
+    s_baseline = CloudBaseline {};
+    s_build.generation += 1;
+    s_build.in_flight = 0;
+    s_build.requested = true;
+    s_build.cooldown = 0.0f;
 
-    s_meshes[0] = CloudMesh {};
-    s_meshes[1] = CloudMesh {};
+    if(keep_deck) {
+        s_deck.held = true;
+        return;
+    }
 
-    upload_mesh(s_meshes[s_front], s_front);
+    s_deck = CloudSlots {};
+
+    upload_mesh(s_deck.meshes[s_deck.front], s_deck.front);
 }

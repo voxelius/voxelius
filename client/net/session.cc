@@ -97,7 +97,7 @@ static void handle_disconnect(std::uint32_t reason)
 
     fog::reset();
     skybox::reset();
-    cloud_renderer::reset();
+    cloud_renderer::reset(false);
     lighting::reset(globals::world);
 
     video::update_window_title();

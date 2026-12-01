@@ -158,8 +158,8 @@ CloudColumn cloud_field::sample_column(const CloudDeck& deck, std::int64_t cell_
     auto shell_cell = cell_size_of(deck.scale * 0.55f);
 
     WeatherPoint cell_point;
-    cell_point.x = cell_x * ring_cell;
-    cell_point.z = cell_z * ring_cell;
+    cell_point.x = cell_x * ring_cell + ring_cell / 2;
+    cell_point.z = cell_z * ring_cell + ring_cell / 2;
 
     // The field is sampled in its own frame, so a cell keeps its
     // answer at every rebuild however far the front has drifted.

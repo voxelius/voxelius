@@ -107,13 +107,15 @@ static void push_exposed_sides(CloudMesh& mesh, const CloudColumn& column, const
 // needs the coarser one already drawn under it
 static void fill_columns(const CloudDeck& deck, const CloudWindow& window, float inner, std::vector<CloudColumn>& columns)
 {
+    auto half_cell = deck.cell * 0.5f;
+
     for(std::size_t z = 0; z < window.cells_z; ++z) {
         for(std::size_t x = 0; x < window.cells_x; ++x) {
             auto cell_x = window.min_x + static_cast<std::int64_t>(x);
             auto cell_z = window.min_z + static_cast<std::int64_t>(z);
 
-            auto cell_center_x = static_cast<float>(cell_x - window.base_x) * deck.cell + window.phase_x;
-            auto cell_center_z = static_cast<float>(cell_z - window.base_z) * deck.cell + window.phase_z;
+            auto cell_center_x = static_cast<float>(cell_x - window.base_x) * deck.cell + window.phase_x + half_cell;
+            auto cell_center_z = static_cast<float>(cell_z - window.base_z) * deck.cell + window.phase_z + half_cell;
 
             auto handover = inner - deck.cell * 2.0f;
             auto covered = std::abs(cell_center_x) < handover && std::abs(cell_center_z) < handover;
@@ -127,8 +129,8 @@ static void fill_columns(const CloudDeck& deck, const CloudWindow& window, float
     }
 }
 
-// The vertices are in world space, so a build that lands after the
-// camera moved stays correct; the chunk origin is subtracted at draw time
+// The vertices stay relative to the frame the mesh was built around, so a build
+// that lands after the camera moved stays correct; the origin is subtracted at draw
 static void mesh_column(CloudMesh& mesh, const CloudDeck& deck, const CloudWindow& window, const std::vector<CloudColumn>& columns,
     std::size_t x, std::size_t z)
 {
@@ -208,8 +210,8 @@ static CloudWindow make_window(const CloudDeck& deck, const BlockPos& frame, flo
     window.min_z = axis_z.cell - cells;
     window.cells_x = static_cast<std::size_t>(2 * cells + 1);
     window.cells_z = static_cast<std::size_t>(2 * cells + 1);
-    window.phase_x = (0.5f - axis_x.frac) * deck.cell;
-    window.phase_z = (0.5f - axis_z.frac) * deck.cell;
+    window.phase_x = -axis_x.frac * deck.cell;
+    window.phase_z = -axis_z.frac * deck.cell;
 
     return window;
 }
