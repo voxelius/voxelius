@@ -3,6 +3,8 @@
 #include "core/threading.hh"
 
 #include "core/cmdline.hh"
+#include "core/exception.hh"
+#include "core/msg/log.hh"
 
 constexpr static std::string_view DEFAULT_POOL_SIZE_ARG { "4" };
 constexpr static std::chrono::milliseconds FINALIZE_BUDGET { 5 };
@@ -21,12 +23,36 @@ static bool task_joined(const std::unique_ptr<Task>& task)
     return std::future_status::ready == task->future.wait_for(std::chrono::seconds(0));
 }
 
+// A task that throws must not stay PROCESSING: update() would keep it forever
+// and the bookkeeping that its destructor clears would never run
+static void task_failed(Task* task, std::string_view what)
+{
+    task->status.store(task_status::CANCELLED, std::memory_order_release);
+
+    msg::log_error("pooled task failed: {}", what);
+}
+
 static void task_process(Task* task)
 {
     ZoneScoped;
 
     task->status.store(task_status::PROCESSING, std::memory_order_relaxed);
-    task->process();
+
+    try {
+        task->process();
+    }
+    catch(const std::exception& ex) {
+        task_failed(task, ex.what());
+        return;
+    }
+    catch(const vx::detail::Exception& ex) {
+        task_failed(task, ex.what());
+        return;
+    }
+    catch(...) {
+        task_failed(task, "unknown exception");
+        return;
+    }
 
     if(task_status::PROCESSING == task->status.load(std::memory_order_acquire)) {
         task->status.store(task_status::COMPLETED, std::memory_order_release);

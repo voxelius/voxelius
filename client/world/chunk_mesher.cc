@@ -35,7 +35,7 @@ constexpr static float LOOKAHEAD_CHUNKS = 4.0f;
 class MeshingTask final : public Task {
 public:
     explicit MeshingTask(entt::entity entity, const ChunkPos& cpos);
-    virtual ~MeshingTask(void) override = default;
+    virtual ~MeshingTask(void) override;
     virtual void process(void) override;
     virtual void finalize(void) override;
 
@@ -71,6 +71,8 @@ private:
     std::vector<ChunkMeshVertex> m_fluid;
     entt::entity m_entity;
     ChunkPos m_cpos;
+    std::uint64_t m_generation;
+    bool m_finalized { false };
 };
 
 struct CornerSamples final {
@@ -91,6 +93,7 @@ constexpr static std::array ALL_FACES = {
 std::size_t chunk_mesher::backlog;
 
 static vx::hash_set<ChunkPos> s_pending;
+static std::atomic<std::uint64_t> s_generation;
 
 constexpr static block_face opposite_face(block_face face)
 {
@@ -547,15 +550,38 @@ static void on_chunk_light(const ChunkLightUpdateEvent& event)
     mark_neighbours_dirty(event.pos());
 }
 
-MeshingTask::MeshingTask(entt::entity entity, const ChunkPos& cpos) : m_entity(entity), m_cpos(cpos)
+MeshingTask::MeshingTask(entt::entity entity, const ChunkPos& cpos)
+    : m_entity(entity), m_cpos(cpos), m_generation(s_generation.load(std::memory_order_relaxed))
 {
     m_cache.init(cpos);
     m_biomes.init(cpos);
 }
 
+MeshingTask::~MeshingTask(void)
+{
+    s_pending.erase(m_cpos);
+
+    if(m_finalized || globals::world == nullptr) {
+        return;
+    }
+
+    // A task that never finalizes leaves no mesh behind, so the chunk has to be
+    // queued again or it stays a hole until something else marks it dirty
+    auto& chunk_registry = globals::world->chunk_registry();
+
+    if(chunk_registry.valid(m_entity) && chunk_registry.all_of<ChunkComponent>(m_entity)) {
+        mark_dirty(m_entity);
+    }
+}
+
 void MeshingTask::process(void)
 {
     ZoneScopedN("chunk_mesher::process");
+
+    if(m_generation != s_generation.load(std::memory_order_relaxed)) {
+        status.store(task_status::CANCELLED, std::memory_order_release);
+        return;
+    }
 
     for(std::size_t i = 0; i < constant::CHUNK_VOLUME; ++i) {
         if(status.load(std::memory_order_relaxed) == task_status::CANCELLED) {
@@ -573,6 +599,8 @@ void MeshingTask::process(void)
 void MeshingTask::finalize(void)
 {
     ZoneScopedN("chunk_mesher::finalize");
+
+    m_finalized = true;
 
     auto& chunk_registry = globals::world->chunk_registry();
 
@@ -1260,6 +1288,8 @@ void chunk_mesher::update(void)
 void chunk_mesher::reset(void)
 {
     s_pending.clear();
+    s_generation.fetch_add(1, std::memory_order_relaxed);
+    backlog = 0;
 }
 
 bool chunk_mesher::is_pending(const ChunkPos& cpos)

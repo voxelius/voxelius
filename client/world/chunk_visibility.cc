@@ -17,10 +17,16 @@
 #include "client/world/columns.hh"
 
 constexpr static std::size_t REQUESTS_PER_TICK = 128;
+constexpr static std::size_t REQUESTS_PER_TICK_MIN = 8;
 constexpr static std::size_t REQUEST_BACKLOG_LIMIT = 2048;
 constexpr static std::uint16_t MAX_CHUNK_BUDGET = 256;
 
+// Blocks in one fixed tick; a fall or a boat stays far below this, a teleport does not
+constexpr static float TELEPORT_DISTANCE = 64.0f;
+
 static ChunkAlignedBox s_bounds_curr;
+static Eigen::Vector3f s_last_position;
+static bool s_has_last_position;
 
 static ChunkAlignedBox empty_box(void)
 {
@@ -35,7 +41,19 @@ void chunk_visibility::fixed_update_late(void)
 
     if(session::state != SESSION_INGAME) {
         s_bounds_curr = empty_box();
+        s_has_last_position = false;
         return;
+    }
+
+    auto position = client_camera::chunk.cast<float>() * static_cast<float>(constant::CHUNK_SIZE) + client_camera::local;
+    auto teleported = s_has_last_position && (position - s_last_position).norm() > TELEPORT_DISTANCE;
+
+    s_last_position = position;
+    s_has_last_position = true;
+
+    // The queued meshes belong to the area the player just left
+    if(teleported) {
+        chunk_mesher::reset();
     }
 
     auto radius = static_cast<ChunkPos::value_type>(client_camera::view_distance.value());
@@ -44,12 +62,11 @@ void chunk_visibility::fixed_update_late(void)
 
     s_bounds_curr = view;
 
-    auto backlog = chunk_mesher::backlog;
-    std::size_t budget = 0;
+    auto budget = REQUESTS_PER_TICK;
 
-    if(backlog < REQUEST_BACKLOG_LIMIT) {
-        budget = REQUESTS_PER_TICK * (REQUEST_BACKLOG_LIMIT - backlog) / REQUEST_BACKLOG_LIMIT;
-        budget = std::max<std::size_t>(budget, 1);
+    if(!teleported) {
+        auto backlog = std::min(chunk_mesher::backlog, REQUEST_BACKLOG_LIMIT);
+        budget = REQUESTS_PER_TICK - (REQUESTS_PER_TICK - REQUESTS_PER_TICK_MIN) * backlog / REQUEST_BACKLOG_LIMIT;
     }
 
     budget = std::min<std::size_t>(budget, MAX_CHUNK_BUDGET);
