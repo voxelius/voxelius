@@ -43,9 +43,6 @@ public:
     void load(std::istream& stream);
     void save(std::ostream& stream) const;
 
-    bool load(std::string_view path);
-    bool save(std::string_view path) const;
-
 private:
     std::vector<std::uint64_t> m_generations {};
     std::vector<std::optional<std::string>> m_slots {};

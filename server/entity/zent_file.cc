@@ -23,9 +23,9 @@ ZentFile::ZentFile(std::filesystem::path path) : m_path(std::move(path))
     m_lengths.fill(0);
     m_checksums.fill(0);
 
-    std::error_code ec;
+    std::error_code error;
     auto parent = m_path.parent_path();
-    std::filesystem::create_directories(parent, ec);
+    std::filesystem::create_directories(parent, error);
 
     if(std::filesystem::exists(m_path)) {
         m_stream.open(m_path, std::ios::in | std::ios::out | std::ios::binary);

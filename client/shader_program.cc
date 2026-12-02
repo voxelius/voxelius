@@ -75,12 +75,12 @@ bool ShaderProgram::setup(const Identifier& id)
     std::istringstream vert_stream;
     std::istringstream frag_stream;
 
-    if(!utils::read_file(vert_path, vert_stream)) {
+    if(!utils::read_file_vfs(vert_path.c_str(), vert_stream)) {
         msg::log_warning("{}: read failed", vert_path);
         return false;
     }
 
-    if(!utils::read_file(frag_path, frag_stream)) {
+    if(!utils::read_file_vfs(frag_path.c_str(), frag_stream)) {
         msg::log_warning("{}: read failed", frag_path);
         return false;
     }

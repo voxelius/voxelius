@@ -3,7 +3,6 @@
 #include "core/config/map.hh"
 
 #include "core/concepts.hh"
-#include "core/utils/physfs.hh"
 #include "core/utils/string.hh"
 #include "core/version.hh"
 
@@ -174,28 +173,6 @@ void config::Map::save(std::ostream& stream) const
             stream << std::endl;
         }
     }
-}
-
-bool config::Map::load(std::string_view path)
-{
-    std::istringstream stream;
-
-    if(utils::read_file(path, stream)) {
-        load(stream);
-
-        return true;
-    }
-
-    return false;
-}
-
-bool config::Map::save(std::string_view path) const
-{
-    std::ostringstream stream;
-
-    save(stream);
-
-    return utils::write_file(path, stream.str());
 }
 
 template<>

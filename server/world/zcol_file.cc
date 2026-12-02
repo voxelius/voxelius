@@ -18,8 +18,8 @@ ZcolFile::ZcolFile(std::filesystem::path path) : m_path(std::move(path))
     m_lengths.fill(0);
     m_checksums.fill(0);
 
-    std::error_code ec;
-    std::filesystem::create_directories(m_path.parent_path(), ec);
+    std::error_code error;
+    std::filesystem::create_directories(m_path.parent_path(), error);
 
     if(std::filesystem::exists(m_path)) {
         m_stream.open(m_path, std::ios::in | std::ios::out | std::ios::binary);

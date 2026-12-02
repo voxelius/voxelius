@@ -3,9 +3,10 @@
 
 namespace core
 {
-const std::filesystem::path& gamepath(void);
-const std::filesystem::path& userpath(void);
-const std::filesystem::path& modspath(void);
+extern const std::filesystem::path& base_root;
+extern const std::filesystem::path& data_root;
+extern const std::filesystem::path& user_root;
+extern const std::filesystem::path& mods_root;
 } // namespace core
 
 namespace core

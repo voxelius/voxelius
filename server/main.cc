@@ -54,6 +54,9 @@
 #include "server/world/world.hh"
 #include "server/world/worldgen.hh"
 
+constexpr static std::string_view CONFIG_MAIN_PATH = "server.main.conf";
+constexpr static std::string_view CONFIG_USER_PATH = "server.user.conf";
+
 static std::atomic_bool s_is_running;
 
 static void signal_handler(int)
@@ -171,7 +174,8 @@ static void wrapped_main(int argc, char** argv)
 
     cvar::register_commands_core();
 
-    cvar::exec_from("server.conf");
+    cvar::exec_from(core::user_root / CONFIG_MAIN_PATH);
+    cvar::exec_from(core::user_root / CONFIG_USER_PATH);
 
     replication::init_late();
 
@@ -268,7 +272,7 @@ static void wrapped_main(int argc, char** argv)
 
     res::hard_purge();
 
-    cvar::save_values("server.conf");
+    cvar::save_values(core::user_root / CONFIG_MAIN_PATH);
 
     core::teardown();
 }

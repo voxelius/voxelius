@@ -4,6 +4,7 @@
 
 #include "core/config/map.hh"
 #include "core/exception.hh"
+#include "core/utils/physfs.hh"
 
 #include "shared/constant.hh"
 #include "shared/entity/class_registry.hh"
@@ -21,44 +22,64 @@ static std::vector<library_opener> s_libraries;
 static std::vector<ModInfo> discover_mods(void)
 {
     std::vector<ModInfo> result;
+    std::unordered_set<std::string> seen;
 
-    if(auto entries = PHYSFS_enumerateFiles("data")) {
-        for(std::size_t i = 0; entries[i]; ++i) {
-            PHYSFS_Stat stat {};
+    auto entries = PHYSFS_enumerateFiles("/");
 
-            auto entry_path = std::format("data/{}", entries[i]);
+    if(entries == nullptr) {
+        msg::log_warning("mods: {}", utils::physfs_error());
+        return result;
+    }
 
-            if(!PHYSFS_stat(entry_path.c_str(), &stat)) {
-                continue;
-            }
+    for(std::size_t i = 0; entries[i]; ++i) {
+        auto name = std::string(entries[i]);
 
-            if(stat.filetype == PHYSFS_FILETYPE_DIRECTORY) {
-                auto modinfo_path = std::format("data/{}/modinfo.conf", entries[i]);
-
-                if(!PHYSFS_exists(modinfo_path.c_str())) {
-                    continue;
-                }
-
-                config::Map map;
-
-                if(!map.load(modinfo_path)) {
-                    msg::log_error("{}: unable to read modinfo.conf", entries[i]);
-                    continue;
-                }
-
-                ModInfo info {};
-
-                if(!ModInfo::parse(map, info)) {
-                    msg::log_error("{}: malformed modinfo.conf", entries[i]);
-                    continue;
-                }
-
-                result.emplace_back(std::move(info));
-            }
+        if(!seen.emplace(name).second) {
+            continue;
         }
 
-        PHYSFS_freeList(entries);
+        PHYSFS_Stat stat {};
+
+        if(!PHYSFS_stat(name.c_str(), &stat)) {
+            continue;
+        }
+
+        if(stat.filetype != PHYSFS_FILETYPE_DIRECTORY) {
+            continue;
+        }
+
+        auto modinfo_path = std::format("{}/modinfo.conf", name);
+
+        if(!PHYSFS_exists(modinfo_path.c_str())) {
+            continue;
+        }
+
+        std::istringstream stream;
+
+        if(!utils::read_file_vfs(modinfo_path.c_str(), stream)) {
+            msg::log_error("{}: unable to read modinfo.conf", name);
+            continue;
+        }
+
+        config::Map map;
+        map.load(stream);
+
+        ModInfo info {};
+
+        if(!ModInfo::parse(map, info)) {
+            msg::log_error("{}: malformed modinfo.conf", name);
+            continue;
+        }
+
+        if(info.name != name) {
+            msg::log_warning("{}: modinfo name {} does not match the mount point; ignored", name, info.name);
+            continue;
+        }
+
+        result.emplace_back(std::move(info));
     }
+
+    PHYSFS_freeList(entries);
 
     return result;
 }

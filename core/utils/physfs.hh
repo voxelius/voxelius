@@ -3,15 +3,9 @@
 
 namespace utils
 {
-bool read_file(std::string_view path, std::string& buffer);
-bool read_file(std::string_view path, std::vector<std::byte>& buffer);
-bool read_file(std::string_view path, std::istringstream& stream);
-} // namespace utils
-
-namespace utils
-{
-bool write_file(std::string_view path, std::string_view buffer, bool append = false);
-bool write_file(std::string_view path, std::span<const std::byte> buffer, bool append = false);
+bool read_file_vfs(const char* path, std::string& buffer);
+bool read_file_vfs(const char* path, std::vector<std::byte>& buffer);
+bool read_file_vfs(const char* path, std::istringstream& stream);
 } // namespace utils
 
 namespace utils

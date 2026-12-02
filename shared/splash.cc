@@ -33,7 +33,7 @@ static void append_lines(std::string_view name_space, std::string_view filename)
     std::string line;
     std::istringstream stream;
 
-    if(utils::read_file(path, stream)) {
+    if(utils::read_file_vfs(path.c_str(), stream)) {
         while(std::getline(stream, line)) {
             s_lines.emplace_back(sanitize_line(line));
         }

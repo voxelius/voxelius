@@ -155,7 +155,7 @@ bool ModContext::initialize(std::span<const library_opener> libraries)
 
     std::string source;
 
-    if(!utils::read_file(entry_path, source)) {
+    if(!utils::read_file_vfs(entry_path.c_str(), source)) {
         msg::log_error("{}: {}: {}", m_modinfo.name, entry_path, utils::physfs_error());
         m_status = mod_status::FAILED;
         return false;

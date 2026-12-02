@@ -2,101 +2,72 @@
 
 #include "core/utils/physfs.hh"
 
-bool utils::read_file(std::string_view path, std::string& buffer)
+template<typename T>
+requires std::is_same_v<T, std::string> || std::is_same_v<T, std::vector<std::byte>>
+static bool read_file_impl(const char* path, T& buffer)
 {
-    auto path_unfucked = std::string(path);
-    auto file = PHYSFS_openRead(path_unfucked.c_str());
+    auto file = PHYSFS_openRead(path);
 
     if(file == nullptr) {
-        msg::log_warning("{}: {}", path_unfucked, physfs_error());
+        msg::log_warning("{}: {}", path, utils::physfs_error());
         return false;
     }
 
-    // std::string keeps its own terminator, so this overload reserves no byte.
-    // The vector overload below reserves one, and that byte becomes part of the
-    // length it passes on, so a reader such as luaL_loadbuffer sees a bogus NUL
-    buffer.resize(PHYSFS_fileLength(file), static_cast<char>(0x00));
+    auto length = PHYSFS_fileLength(file);
 
-    PHYSFS_readBytes(file, buffer.data(), buffer.size());
+    if(length == 0) {
+        buffer.clear();
+        PHYSFS_close(file);
+        return true;
+    }
+
+    if(length < 0) {
+        msg::log_warning("{}: {}", path, utils::physfs_error());
+        PHYSFS_close(file);
+        return false;
+    }
+
+    buffer.resize(static_cast<std::size_t>(length));
+
+    auto bytes_read = PHYSFS_readBytes(file, buffer.data(), static_cast<PHYSFS_uint64>(buffer.size()));
+
+    if(bytes_read < 0) {
+        msg::log_warning("{}: {}", path, utils::physfs_error());
+        PHYSFS_close(file);
+        return false;
+    }
+
+    if(bytes_read != buffer.size()) {
+        msg::log_warning("{}: read {} bytes, expected {}", path, bytes_read, buffer.size());
+        PHYSFS_close(file);
+        return false;
+    }
+
     PHYSFS_close(file);
 
     return true;
 }
 
-bool utils::read_file(std::string_view path, std::vector<std::byte>& buffer)
+bool utils::read_file_vfs(const char* path, std::string& buffer)
 {
-    auto path_unfucked = std::string(path);
-    auto file = PHYSFS_openRead(path_unfucked.c_str());
-
-    if(file == nullptr) {
-        msg::log_warning("{}: {}", path_unfucked, physfs_error());
-        return false;
-    }
-
-    buffer.resize(1 + PHYSFS_fileLength(file), static_cast<std::byte>(0x00));
-
-    PHYSFS_readBytes(file, buffer.data(), buffer.size());
-    PHYSFS_close(file);
-
-    return true;
+    return read_file_impl(path, buffer);
 }
 
-bool utils::read_file(std::string_view path, std::istringstream& stream)
+bool utils::read_file_vfs(const char* path, std::vector<std::byte>& buffer)
 {
-    std::string buffer;
+    return read_file_impl(path, buffer);
+}
 
-    if(read_file(path, buffer)) {
+bool utils::read_file_vfs(const char* path, std::istringstream& stream)
+{
+    thread_local std::string buffer;
+
+    if(read_file_vfs(path, buffer)) {
         stream.str(buffer);
         return true;
     }
 
     return false;
-}
-
-bool utils::write_file(std::string_view path, std::string_view buffer, bool append)
-{
-    auto path_unfucked = std::string(path);
-    PHYSFS_File* file = nullptr;
-
-    if(append) {
-        file = PHYSFS_openAppend(path_unfucked.c_str());
-    }
-    else {
-        file = PHYSFS_openWrite(path_unfucked.c_str());
-    }
-
-    if(file == nullptr) {
-        msg::log_warning("{}: {}", path_unfucked, physfs_error());
-        return false;
-    }
-
-    PHYSFS_writeBytes(file, buffer.data(), buffer.size());
-    PHYSFS_close(file);
-
-    return true;
-}
-
-bool utils::write_file(std::string_view path, std::span<const std::byte> buffer, bool append)
-{
-    auto path_unfucked = std::string(path);
-    PHYSFS_File* file = nullptr;
-
-    if(append) {
-        file = PHYSFS_openAppend(path_unfucked.c_str());
-    }
-    else {
-        file = PHYSFS_openWrite(path_unfucked.c_str());
-    }
-
-    if(file == nullptr) {
-        msg::log_warning("{}: {}", path_unfucked, physfs_error());
-        return false;
-    }
-
-    PHYSFS_writeBytes(file, buffer.data(), buffer.size());
-    PHYSFS_close(file);
-
-    return true;
 }
 
 std::string_view utils::physfs_error(void)

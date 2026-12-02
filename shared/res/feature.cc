@@ -170,7 +170,7 @@ static const void* feature_load_fn(const char* path, std::uint32_t)
 {
     std::string source;
 
-    if(!utils::read_file(path, source)) {
+    if(!utils::read_file_vfs(path, source)) {
         msg::log_warning("{}: {}", path, utils::physfs_error());
         return nullptr;
     }

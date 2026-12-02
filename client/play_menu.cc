@@ -2,8 +2,9 @@
 
 #include "client/play_menu.hh"
 
+#include "core/core.hh"
 #include "core/exception.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 #include "core/utils/string.hh"
 #include "core/version.hh"
 
@@ -421,7 +422,7 @@ static void load_servers_json(void)
 {
     std::string source;
 
-    if(utils::read_file(JSON_PATH, source)) {
+    if(utils::read_file(core::user_root / JSON_PATH, source)) {
         auto jsonv = json_parse_string(source.c_str());
         auto json = json_value_get_object(jsonv);
 
@@ -529,7 +530,7 @@ static void save_servers_json(void)
     source.resize(json_serialization_size(jsonv));
     json_serialize_to_buffer(jsonv, source.data(), source.size());
 
-    utils::write_file(JSON_PATH, source);
+    utils::write_file(core::user_root / JSON_PATH, source);
 
     json_value_free(jsonv);
 }

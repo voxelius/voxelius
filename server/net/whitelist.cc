@@ -2,9 +2,10 @@
 
 #include "server/net/whitelist.hh"
 
+#include "core/core.hh"
 #include "core/cvar/host.hh"
 #include "core/utils/crc64.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 
 constexpr static std::string_view WHITELIST_FILE = "whitelist.txt";
 
@@ -21,7 +22,7 @@ void whitelist::init(void)
     std::string line;
     std::istringstream stream;
 
-    if(utils::read_file(WHITELIST_FILE, stream)) {
+    if(utils::read_file(core::user_root / WHITELIST_FILE, stream)) {
         while(std::getline(stream, line)) {
             auto pkey = ed25519::import_pkey(line);
 
@@ -45,7 +46,7 @@ void whitelist::shutdown(void)
         stream << std::endl;
     }
 
-    utils::write_file(WHITELIST_FILE, stream.str());
+    utils::write_file(core::user_root / WHITELIST_FILE, stream.str());
 }
 
 void whitelist::add(const ed25519::pkey_type& pkey)

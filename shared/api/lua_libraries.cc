@@ -22,7 +22,7 @@ static bool load_dofile_chunk(lua_State* L, const ModContext* ctx, std::string_v
     std::string source;
     auto full_path = identifier.as_file_path("scripts", {});
 
-    if(!utils::read_file(full_path, source)) {
+    if(!utils::read_file_vfs(full_path.c_str(), source)) {
         auto error_view = utils::physfs_error();
         lua_pushfstring(L, "%s: ", full_path.c_str());
         lua_pushlstring(L, error_view.data(), error_view.size());
@@ -90,7 +90,7 @@ static bool do_require(lua_State* L, std::string_view path)
     std::string source;
     auto full_path = identifier.as_file_path("lib", ".lua");
 
-    if(!utils::read_file(full_path, source)) {
+    if(!utils::read_file_vfs(full_path.c_str(), source)) {
         auto error_view = utils::physfs_error();
         lua_pushfstring(L, "%s: ", full_path.c_str());
         lua_pushlstring(L, error_view.data(), error_view.size());

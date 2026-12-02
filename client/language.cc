@@ -33,7 +33,7 @@ static void read_mod_translations(std::string_view name_space)
     auto path = lang_id.as_file_path("lang", ".json");
     std::string source;
 
-    if(!utils::read_file(path, source)) {
+    if(!utils::read_file_vfs(path.c_str(), source)) {
         msg::log_debug("{}: read failed", path);
         return;
     }
@@ -109,7 +109,7 @@ void language::init(void)
     settings::general.add_child(s_language_selector, 0);
 
     std::string source;
-    auto read_ok = utils::read_file(manifest_path, source);
+    auto read_ok = utils::read_file_vfs(manifest_path.c_str(), source);
     vx::throw_if_not_fmt(read_ok, "{}: read failed", manifest_path);
 
     auto jsonv = json_parse_string(source.c_str());

@@ -18,11 +18,11 @@ static std::vector<std::byte> s_unscii8_data;
 static ImVector<ImWchar> s_glyph_ranges;
 static ImFontConfig s_font_config;
 
-static ImFont* load_font(std::string_view path, float size, std::vector<std::byte>& font_data, ImGuiIO& io)
+static ImFont* load_font(const char* path, float size, std::vector<std::byte>& font_data, ImGuiIO& io)
 {
     assert(!s_font_config.FontDataOwnedByAtlas); // sanyaty check
 
-    auto load_ok = utils::read_file(path, font_data);
+    auto load_ok = utils::read_file_vfs(path, font_data);
     vx::throw_if_not_fmt(load_ok, "{}: read failed", path);
 
     auto data_size = static_cast<int>(font_data.size());
@@ -55,8 +55,8 @@ void fonts::load(void)
     proggy_clean = io.Fonts->AddFontDefault();
     vx::throw_if_not(proggy_clean, "proggyclean: load failed");
 
-    unscii16 = load_font(unscii16_path, 16.0f, s_unscii16_data, io);
-    unscii8 = load_font(unscii8_path, 8.0f, s_unscii8_data, io);
+    unscii16 = load_font(unscii16_path.c_str(), 16.0f, s_unscii16_data, io);
+    unscii8 = load_font(unscii8_path.c_str(), 8.0f, s_unscii8_data, io);
 
     // Everything that does not push a font is UI text, so the small face is
     // the default; FontScaleMain turns it into the size the window wants

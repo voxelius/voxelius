@@ -519,25 +519,6 @@ void WriteBuffer::write_compressed(std::span<const std::byte> data)
     }
 }
 
-PHYSFS_File* WriteBuffer::to_file(std::string_view path, bool append) const
-{
-    std::string path_unfucked(path);
-    PHYSFS_File* file = nullptr;
-
-    if(append) {
-        file = PHYSFS_openAppend(path_unfucked.c_str());
-    }
-    else {
-        file = PHYSFS_openWrite(path_unfucked.c_str());
-    }
-
-    if(file) {
-        PHYSFS_writeBytes(file, m_vector.data(), m_vector.size());
-    }
-
-    return file;
-}
-
 ENetPacket* WriteBuffer::to_packet(enet_uint32 flags) const
 {
     return enet_packet_create(m_vector.data(), m_vector.size(), flags);

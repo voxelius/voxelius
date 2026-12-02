@@ -2,8 +2,9 @@
 
 #include "server/world/world_loader.hh"
 
+#include "core/core.hh"
 #include "core/exception.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 
 #include "shared/world/weather.hh"
 #include "shared/world/weather_registry.hh"
@@ -11,17 +12,19 @@
 
 #include "server/world/world_parser.hh"
 
-constexpr static const char* CONFIG_FILE = "worlds.yml";
-constexpr static const char* DEFAULT_CONFIG_FILE = "defaults/worlds.yml";
+constexpr static std::string_view CONFIG_FILE = "worlds.yml";
+constexpr static std::string_view DEFAULT_FILE = "defaults/worlds.yml";
 
 static std::string load_default(void)
 {
     std::string source;
-    auto loaded = utils::read_file(DEFAULT_CONFIG_FILE, source);
-    vx::throw_if_not_fmt(loaded, "{}: unable to read the default world configuration", DEFAULT_CONFIG_FILE);
+    auto default_path = core::base_root / DEFAULT_FILE;
+    auto loaded = utils::read_file(default_path, source);
+    vx::throw_if_not_fmt(loaded, "{}: unable to read the default world configuration", default_path.generic_string());
 
-    auto written = utils::write_file(CONFIG_FILE, source);
-    vx::throw_if_not_fmt(written, "{}: unable to write the default world configuration", CONFIG_FILE);
+    auto user_path = core::user_root / CONFIG_FILE;
+    auto written = utils::write_file(user_path, source);
+    vx::throw_if_not_fmt(written, "{}: unable to write the default world configuration", user_path.generic_string());
 
     return source;
 }
@@ -72,10 +75,11 @@ static void resolve_weather(ServerWorldDefinition* definition, std::string_view 
 
 std::vector<std::shared_ptr<ServerWorldDefinition>> world_loader::load(void)
 {
-    auto path_text = std::string(CONFIG_FILE);
+    auto config_path = core::user_root / CONFIG_FILE;
+    auto path_text = config_path.generic_string();
     std::string source;
 
-    if(!utils::read_file(CONFIG_FILE, source)) {
+    if(!utils::read_file(config_path, source)) {
         msg::log_warning("{}: unable to read the world configuration; the default is required", path_text);
 
         source = load_default();

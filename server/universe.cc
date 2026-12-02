@@ -7,7 +7,7 @@
 #include "core/core.hh"
 #include "core/exception.hh"
 #include "core/utils/crc64.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 
 #include "shared/constant.hh"
 #include "shared/globals.hh"
@@ -18,7 +18,8 @@
 #include "server/world/world.hh"
 #include "server/world/world_loader.hh"
 
-constexpr static std::string_view UNIVERSE_CONFIG = "save/universe.conf";
+constexpr static std::string_view UNIVERSE_PATH = "save";
+constexpr static std::string_view UNIVERSE_CONFIG = "universe.conf";
 
 static std::filesystem::path s_root_dir;
 
@@ -64,9 +65,7 @@ std::uint64_t universe::seed(void)
 
 void universe::init(void)
 {
-    auto default_dir = core::userpath() / "save";
-
-    s_root_dir = std::filesystem::absolute(default_dir);
+    s_root_dir = std::filesystem::absolute(core::user_root / UNIVERSE_PATH);
 
     std::filesystem::create_directories(s_root_dir);
 
@@ -75,7 +74,7 @@ void universe::init(void)
 
     std::istringstream config_stream;
 
-    if(utils::read_file(UNIVERSE_CONFIG, config_stream)) {
+    if(utils::read_file(s_root_dir / UNIVERSE_CONFIG, config_stream)) {
         s_universe_config.load(config_stream);
     }
     else {
@@ -125,7 +124,7 @@ void universe::init(void)
 
 void universe::init_late(void)
 {
-    auto root_text = s_root_dir.string();
+    auto root_text = s_root_dir.generic_string();
     auto& default_text = s_default_world->name();
 
     msg::log_info("set universe root={} worlds={} default={}", root_text, s_worlds.size(), default_text);
@@ -133,7 +132,7 @@ void universe::init_late(void)
     for(const auto& world : s_worlds) {
         auto& world_name = world->name();
         auto& root = world->root();
-        auto dir_text = root.string();
+        auto dir_text = root.generic_string();
 
         msg::log_info("world {} seed={} dir={}", world_name, world->seed, dir_text);
     }
@@ -152,10 +151,11 @@ void universe::shutdown(void)
     std::ostringstream config_stream;
     s_universe_config.save(config_stream);
 
-    auto written = utils::write_file(UNIVERSE_CONFIG, config_stream.str());
+    auto config_path = s_root_dir / UNIVERSE_CONFIG;
+    auto written = utils::write_file(config_path, config_stream.str());
 
     if(!written) {
-        msg::log_warning("{}: unable to save the universe configuration", UNIVERSE_CONFIG);
+        msg::log_warning("{}: unable to save the universe configuration", config_path.generic_string());
     }
 
     for(const auto& world : s_worlds) {

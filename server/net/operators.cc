@@ -2,8 +2,9 @@
 
 #include "server/net/operators.hh"
 
+#include "core/core.hh"
 #include "core/utils/crc64.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 #include "core/utils/string.hh"
 
 constexpr static std::string_view OPERATORS_FILE = "operators.txt";
@@ -21,7 +22,7 @@ static void write_operators(void)
         stream << std::endl;
     }
 
-    utils::write_file(OPERATORS_FILE, stream.str());
+    utils::write_file(core::user_root / OPERATORS_FILE, stream.str());
 }
 
 void operators::init(void)
@@ -29,7 +30,7 @@ void operators::init(void)
     std::string line;
     std::istringstream stream;
 
-    if(utils::read_file(OPERATORS_FILE, stream)) {
+    if(utils::read_file(core::user_root / OPERATORS_FILE, stream)) {
         while(std::getline(stream, line)) {
             auto trimmed = utils::trim_whitespace(utils::remove_comments(line));
 

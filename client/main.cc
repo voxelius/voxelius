@@ -51,6 +51,9 @@
 #include "client/world/sky_renderer.hh"
 #include "client/world/skybox.hh"
 
+constexpr static std::string_view CONFIG_MAIN_PATH = "client.main.conf";
+constexpr static std::string_view CONFIG_USER_PATH = "client.user.conf";
+
 static std::atomic_bool s_is_running;
 
 static void signal_handler(int)
@@ -318,8 +321,8 @@ static void wrapped_main(int argc, char** argv)
     });
 
     boot::add("config", "boot.stage.config", 1.0f, [] {
-        cvar::exec_from("client.conf");
-        cvar::exec_from("client.user.conf");
+        cvar::exec_from(core::user_root / CONFIG_MAIN_PATH);
+        cvar::exec_from(core::user_root / CONFIG_USER_PATH);
 
         return true;
     });
@@ -487,7 +490,7 @@ static void wrapped_main(int argc, char** argv)
     client_head::shutdown();
     video::shutdown();
 
-    cvar::save_values("client.conf", FCVAR_REPLICATED);
+    cvar::save_values(core::user_root / CONFIG_MAIN_PATH, FCVAR_REPLICATED);
 
     core::teardown();
 }

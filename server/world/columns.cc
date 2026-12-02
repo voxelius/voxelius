@@ -15,6 +15,8 @@
 #include "server/world/world.hh"
 #include "server/world/zcol_file.hh"
 
+constexpr static std::string_view SLICES_SUBDIR = "slice";
+
 constexpr static std::size_t COLUMN_BYTES = 2 * sizeof(std::int32_t);
 
 static ChunkPosXZ region_of_xz(const ChunkPosXZ& cpos)
@@ -27,7 +29,7 @@ static std::filesystem::path region_path(const ServerWorld* world, const ChunkPo
     auto ux = static_cast<std::uint32_t>(region.x());
     auto uz = static_cast<std::uint32_t>(region.y());
     auto name = std::format("R{:08X}{:08X}.zcol", ux, uz);
-    return world->root() / "slice" / name;
+    return world->root() / SLICES_SUBDIR / name;
 }
 
 static std::size_t slot_of(const ChunkPosXZ& cpos)
@@ -121,8 +123,8 @@ void WorldColumns::init(ServerWorld* world)
 {
     m_world = world;
 
-    std::error_code ec;
-    std::filesystem::create_directories(world->root() / "slice", ec);
+    std::error_code error;
+    std::filesystem::create_directories(world->root() / SLICES_SUBDIR, error);
 }
 
 ZcolFile& WorldColumns::region_file(const ChunkPosXZ& cpos)

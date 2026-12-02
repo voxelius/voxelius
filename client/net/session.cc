@@ -3,12 +3,15 @@
 #include "client/net/session.hh"
 
 #include "core/buffer.hh"
+#include "core/cmdline.hh"
+#include "core/core.hh"
 #include "core/cvar/host.hh"
 #include "core/cvar/string.hh"
+#include "core/exception.hh"
 #include "core/msg/log.hh"
 #include "core/utils/crc64.hh"
 #include "core/utils/epoch.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 #include "core/utils/string.hh"
 #include "core/version.hh"
 
@@ -52,6 +55,21 @@ static cvar::String s_desired_username { "player" };
 static gui::TextBox s_desired_username_gui;
 static ed25519::pair_type s_auth_pair;
 static std::uint64_t s_pending_invite;
+
+static bool read_keypair(const std::filesystem::path& path, ed25519::pair_type& pair)
+{
+    std::vector<std::byte> source;
+
+    if(utils::read_file(path, source)) {
+        ReadBuffer buffer(source);
+        buffer.read_bytes(pair.first);
+        buffer.read_bytes(pair.second);
+
+        return true;
+    }
+
+    return false;
+}
 
 static void set_state(session_state state)
 {
@@ -224,23 +242,25 @@ void session::init(void)
     whoami_binding.set_help("Print your public key and identity");
     whoami_binding.connect<&cmd_whoami>();
 
-    std::vector<std::byte> source;
-
-    if(utils::read_file(KEYPAIR_PATH, source)) {
-        ReadBuffer buffer(source);
-        buffer.read_bytes(s_auth_pair.first);
-        buffer.read_bytes(s_auth_pair.second);
+    if(auto keypair_arg = cmdline::value("keypair")) {
+        auto keypair_path = std::filesystem::absolute(keypair_arg.value());
+        auto keypair_ok = read_keypair(keypair_path, s_auth_pair);
+        vx::throw_if_not_fmt(keypair_ok, "{}: read failed", keypair_path.generic_string());
     }
     else {
-        auto seed = ed25519::generate_seed();
-        s_auth_pair = ed25519::generate_pair(seed);
+        auto keypair_path = core::user_root / KEYPAIR_PATH;
+        auto keypair_ok = read_keypair(keypair_path, s_auth_pair);
 
-        WriteBuffer buffer;
-        buffer.write_bytes(s_auth_pair.first);
-        buffer.write_bytes(s_auth_pair.second);
+        if(!keypair_ok) {
+            auto seed = ed25519::generate_seed();
+            s_auth_pair = ed25519::generate_pair(seed);
 
-        if(auto file = buffer.to_file(KEYPAIR_PATH, false)) {
-            PHYSFS_close(file);
+            WriteBuffer buffer;
+            buffer.write_bytes(s_auth_pair.first);
+            buffer.write_bytes(s_auth_pair.second);
+
+            auto bytes = std::span<const std::byte>(buffer.data(), buffer.size());
+            utils::write_file(keypair_path, bytes);
         }
     }
 

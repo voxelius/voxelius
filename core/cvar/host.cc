@@ -5,7 +5,7 @@
 #include "core/cvar/binding.hh"
 #include "core/cvar/variable.hh"
 #include "core/msg/log.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 #include "core/utils/string.hh"
 
 static vx::hash_map<std::string, std::shared_ptr<cvar::detail::VariableBinding>> s_variables {};
@@ -296,7 +296,7 @@ cvar::status cvar::exec(std::string_view name, std::span<const std::string_view>
     return status::UNKNOWN;
 }
 
-bool cvar::exec_from(std::string_view path)
+bool cvar::exec_from(const std::filesystem::path& path)
 {
     std::string source;
 
@@ -320,7 +320,7 @@ bool cvar::exec_from(std::string_view path)
     return true;
 }
 
-void cvar::save_values(std::string_view path, flag_bits ignore_flags)
+void cvar::save_values(const std::filesystem::path& path, flag_bits ignore_flags)
 {
     std::ostringstream stream;
 

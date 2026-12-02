@@ -66,18 +66,29 @@ cmake --build --preset windows-x64-debug
 
 ## Running
 
-Run the executables from the repository root. The default game content path is `data`, relative to the working directory:
+Run the executables from the repository root. The engine resolves four roots: the install root, the content, the user directory and
+the mods directory:
 
 ```sh
 build/windows-x64-debug/vclient.exe
 build/windows-x64-debug/vserver.exe
 ```
 
-- `-gamepath <path>` points the engine at another content directory.
-- `-user <path>` points it at another user directory. The default is a per-user directory taken from `%APPDATA%`, `$XDG_DATA_HOME` or
-  `$HOME`, in that order. The engine keeps the configs, the world and the server whitelist there.
-- Both sides mount the content, the user directory and the mods directory into one virtual filesystem. A test run therefore writes nothing
-  into the repository.
+- `-root <path>` sets the install root, the parent of `data` and `defaults`. `VOXELIUS_ROOT` does the same. The default is the
+  working directory.
+- `-data <path>` points the engine at another content directory. The default is `<root>/data`.
+- `-user <path>` points it at another user directory. `VOXELIUS_USER` does the same. The default comes from `%APPDATA%`,
+  `$XDG_DATA_HOME` or `$HOME/.local/share`, in that order, followed by `voxelius-client` or `voxelius-server`.
+- `-mods <path>` points it at another mods directory. The default is `<user>/mods`.
+- `-keypair <path>` reads the client identity from another file. Without it the client uses `keypair.dat` in the user directory.
+
+The user directory holds the configs and the identity (`client.main.conf`, `client.user.conf`, `server.main.conf`, `server.user.conf`,
+`worlds.yml`, `whitelist.txt`, `operators.txt`, `servers.json`, `keypair.dat`), the saves under `save/`, the mods under `mods/` and the
+screenshots under `screenshots/`.
+
+The engine mounts the content at the root of a read-only PhysFS virtual filesystem and mounts every user mod under its own name. The
+user directory is not part of that filesystem. A user file is read and written through `std::filesystem`, and a write replaces the file
+only after the temporary copy is written, so a test run writes nothing into the repository.
 
 There is no test suite. Verify a change by building it and by running the client, the server, or both. A change to the network protocol
 needs both sides.
@@ -267,15 +278,20 @@ until the reader knows why it is there. Never restate what the code next to it d
 |`client/`|`vclient`. `gui/` the menus, `net/` the connection, `res/` the render resources, `system/` the frame systems, `world/` the renderer|
 |`server/`|`vserver`. `entity/`, `net/`, `system/`, `utils/`, `world/`|
 |`data/`|Content that ships with the game: `builtin` mod, shaders, textures, language files|
-|`defaults/`|Defaults copied into the user directory on the first run|
+|`defaults/`|Defaults read from the install root and copied into the user directory on the first run|
 |`deps/`|Vendored third-party code and its CMake glue|
 |`scripts/`|Build, package and editor helpers|
 |`misc/`|Small image and model generators|
 
 ### Architecture
 
-- **Startup.** `core` resolves three directories: game content, user data and mods. It mounts all three into one PhysFS virtual filesystem.
-  The user directory is writable, and every subsystem reads and writes through that filesystem instead of the disk.
+- **Startup.** `core` resolves the install root, the content, the user directory and the mods directory. It mounts the content at the
+  root of a read-only PhysFS virtual filesystem and every user mod under its own name. The user directory stays outside that filesystem.
+- **File IO.** PhysFS is read-only. Assets are read through `utils::read_file_vfs`; user files go through `utils::read_file` and
+  `utils::write_file`. The writer copies into a temporary file and renames it, so a failed write keeps the previous file.
+- **Mods.** A mod is a directory with `modinfo.conf` or a `.vmod` archive with `modinfo.conf` at its root; the archive may hold a zip or
+  a 7z stream. The engine mounts it under its name, which is the directory name or the file stem and must match `modinfo.conf`. The
+  content is mounted first, so it wins a name clash with a user mod.
 - **Identifiers.** A moddable thing is named `mod:some/thing`, not by a path. Blocks, biomes, sounds, resources and textures use the same
   convention.
 - **Resources.** One loader is registered per resource type. A request by identifier returns the cached instance or loads it. A soft purge

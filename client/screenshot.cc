@@ -2,11 +2,12 @@
 
 #include "client/screenshot.hh"
 
+#include "core/core.hh"
 #include "core/cvar/host.hh"
 #include "core/msg/log.hh"
 #include "core/threading.hh"
 #include "core/utils/epoch.hh"
-#include "core/utils/physfs.hh"
+#include "core/utils/filesystem.hh"
 
 #include "client/globals.hh"
 #include "client/gui/button_bind.hh"
@@ -21,13 +22,13 @@ constexpr static int PIXEL_CHANNELS = 4;
 
 class ScreenshotTask final : public Task {
 public:
-    ScreenshotTask(std::string path, std::vector<std::byte> pixels, int width, int height);
+    ScreenshotTask(std::filesystem::path path, std::vector<std::byte> pixels, int width, int height);
     virtual ~ScreenshotTask(void) override = default;
     virtual void process(void) override;
     virtual void finalize(void) override;
 
 private:
-    std::string m_path;
+    std::filesystem::path m_path;
     std::vector<std::byte> m_pixels;
     int m_width;
     int m_height;
@@ -58,15 +59,16 @@ static std::string timestamp(void)
     return std::format("{:04d}{:02d}{:02d}-{:02d}{:02d}{:02d}", date.year, date.month, date.day, date.hour, date.minute, date.second);
 }
 
-static std::string next_path(void)
+static std::filesystem::path next_path(void)
 {
     auto stamp = timestamp();
-    std::string path;
+    std::filesystem::path path;
 
     do {
         s_sequence += 1;
-        path = std::format("{}/screenshot-{}-{:03d}.png", SCREENSHOT_DIR, stamp, s_sequence);
-    } while(PHYSFS_exists(path.c_str()));
+        auto name = std::format("screenshot-{}-{:03d}.png", stamp, s_sequence);
+        path = core::user_root / SCREENSHOT_DIR / name;
+    } while(std::filesystem::exists(path));
 
     return path;
 }
@@ -78,7 +80,7 @@ static cvar::status cmd_screenshot(const cvar::Context&, std::span<const std::st
     return cvar::status::OK;
 }
 
-ScreenshotTask::ScreenshotTask(std::string path, std::vector<std::byte> pixels, int width, int height)
+ScreenshotTask::ScreenshotTask(std::filesystem::path path, std::vector<std::byte> pixels, int width, int height)
     : m_path(std::move(path)), m_pixels(std::move(pixels)), m_width(width), m_height(height)
 {
     // empty
@@ -102,10 +104,10 @@ void ScreenshotTask::process(void)
 void ScreenshotTask::finalize(void)
 {
     if(m_saved) {
-        msg::log_info("screenshot saved: {}", m_path);
+        msg::log_info("screenshot saved: {}", m_path.generic_string());
     }
     else {
-        msg::log_error("screenshot failed: {}", m_path);
+        msg::log_error("screenshot failed: {}", m_path.generic_string());
     }
 }
 
@@ -173,10 +175,13 @@ void screenshot::capture(void)
             return;
         }
 
-        auto dir_name = std::string(SCREENSHOT_DIR);
+        auto dir_path = core::user_root / SCREENSHOT_DIR;
 
-        if(PHYSFS_mkdir(dir_name.c_str()) == 0) {
-            msg::log_warning("{}: {}", SCREENSHOT_DIR, utils::physfs_error());
+        std::error_code error;
+        std::filesystem::create_directories(dir_path, error);
+
+        if(error) {
+            msg::log_warning("{}: {}", dir_path.generic_string(), error.message());
         }
 
         auto path = next_path();
@@ -193,10 +198,8 @@ void screenshot::capture(void)
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 
-        auto error = glGetError();
-
-        if(error) {
-            msg::log_warning("screenshot: the readback failed with error 0x{:04X}", error);
+        if(auto gl_error = glGetError()) {
+            msg::log_warning("screenshot: the readback failed with error 0x{:04X}", gl_error);
             return;
         }
 

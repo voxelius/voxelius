@@ -65,7 +65,6 @@ public:
     // The compression every network format uses, over whole arrays, so the ratio is chunk-wide
     void write_compressed(std::span<const std::byte> data);
 
-    PHYSFS_File* to_file(std::string_view path, bool append = false) const;
     ENetPacket* to_packet(enet_uint32 flags = ENET_PACKET_FLAG_RELIABLE) const;
     void to_stream(std::ostream& stream) const;
 

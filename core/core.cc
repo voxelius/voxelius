@@ -8,15 +8,32 @@
 #include "core/threading.hh"
 #include "core/utils/physfs.hh"
 
-constexpr static const char* MOUNT_DATA = "data";
-constexpr static const char* MOUNT_DEFAULTS = "defaults";
-constexpr static const char* MOUNT_USER = nullptr;
+constexpr static std::string_view DATA_DIRNAME = "data";
+constexpr static std::string_view MODS_DIRNAME = "mods";
+constexpr static std::string_view MOD_EXTENSION = ".vmod";
 
-static std::filesystem::path s_gamepath;
-static std::filesystem::path s_userpath;
-static std::filesystem::path s_modspath;
+static std::filesystem::path s_base_root;
+static std::filesystem::path s_data_root;
+static std::filesystem::path s_user_root;
+static std::filesystem::path s_mods_root;
 
-static void setup_generic(int argc, char** argv, std::string_view user_dirname)
+const std::filesystem::path& core::base_root = s_base_root;
+const std::filesystem::path& core::data_root = s_data_root;
+const std::filesystem::path& core::user_root = s_user_root;
+const std::filesystem::path& core::mods_root = s_mods_root;
+
+static bool has_mod_extension(const std::filesystem::path& path)
+{
+    auto extension = path.extension().string();
+
+    std::ranges::transform(extension, extension.begin(), [](unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+    });
+
+    return extension == MOD_EXTENSION;
+}
+
+static void setup_generic(int argc, char** argv, std::string_view user_subdir)
 {
     cmdline::create(argc, argv);
 
@@ -26,70 +43,115 @@ static void setup_generic(int argc, char** argv, std::string_view user_dirname)
     auto enet_init_fail = static_cast<bool>(enet_initialize());
     vx::throw_if<vx::runtime_error>(enet_init_fail, "failed to initialize enet");
 
-    s_gamepath = std::filesystem::absolute(cmdline::value_or("gamepath", "data"));
-
-    if(auto value = cmdline::value_or_cstr("user", nullptr)) {
-        s_userpath = std::filesystem::absolute(value);
+    if(auto root_arg = cmdline::value("root")) {
+        s_base_root = std::filesystem::absolute(root_arg.value());
     }
-    else if(auto windows_appdata = std::getenv("APPDATA")) {
-        s_userpath = std::filesystem::path(windows_appdata) / user_dirname;
-    }
-    else if(auto xdg_data_home = std::getenv("XDG_DATA_HOME")) {
-        s_userpath = std::filesystem::path(xdg_data_home) / user_dirname;
-    }
-    else if(auto unix_home = std::getenv("HOME")) {
-        s_userpath = std::filesystem::path(unix_home) / ".local/share" / user_dirname;
+    else if(auto root_env = std::getenv("VOXELIUS_ROOT")) {
+        s_base_root = std::filesystem::absolute(root_env);
     }
     else {
-        s_userpath = std::filesystem::current_path();
+        s_base_root = std::filesystem::current_path();
     }
 
-    s_modspath = s_userpath / "mods";
-
-    msg::log_debug("gamepath set to {}", s_gamepath.string());
-    msg::log_debug("userpath set to {}", s_userpath.string());
-    msg::log_debug("modspath set to {}", s_modspath.string());
-
-    std::filesystem::create_directories(s_userpath);
-    std::filesystem::create_directories(s_modspath);
-
-    auto mount_gamepath_ok = PHYSFS_mount(s_gamepath.string().c_str(), MOUNT_DATA, false);
-    vx::throw_if_not_fmt(mount_gamepath_ok, "failed to mount {}: {}", s_gamepath.string(), utils::physfs_error());
-
-    auto defaults_path = s_gamepath.parent_path() / "defaults";
-
-    if(std::filesystem::exists(defaults_path)) {
-        auto mount_defaults_ok = PHYSFS_mount(defaults_path.string().c_str(), MOUNT_DEFAULTS, false);
-        vx::throw_if_not_fmt(mount_defaults_ok, "failed to mount {}: {}", defaults_path.string(), utils::physfs_error());
+    if(auto data_arg = cmdline::value("data")) {
+        s_data_root = std::filesystem::absolute(data_arg.value());
+    }
+    else {
+        s_data_root = s_base_root / DATA_DIRNAME;
     }
 
-    auto mount_userpath_ok = PHYSFS_mount(s_userpath.string().c_str(), MOUNT_USER, false);
-    vx::throw_if_not_fmt(mount_userpath_ok, "failed to mount {}: {}", s_userpath.string(), utils::physfs_error());
+    if(auto user_arg = cmdline::value("user")) {
+        s_user_root = std::filesystem::absolute(user_arg.value());
+    }
+    else if(auto user_env = std::getenv("VOXELIUS_USER")) {
+        s_user_root = std::filesystem::absolute(user_env);
+    }
+    else if(auto windows_appdata = std::getenv("APPDATA")) {
+        s_user_root = std::filesystem::path(windows_appdata) / user_subdir;
+    }
+    else if(auto xdg_data_home = std::getenv("XDG_DATA_HOME")) {
+        s_user_root = std::filesystem::path(xdg_data_home) / user_subdir;
+    }
+    else if(auto unix_home = std::getenv("HOME")) {
+        s_user_root = std::filesystem::path(unix_home) / ".local/share" / user_subdir;
+    }
+    else {
+        s_user_root = s_base_root;
+    }
 
-    auto mount_modspath_ok = PHYSFS_mount(s_modspath.string().c_str(), MOUNT_DATA, true);
-    vx::throw_if_not_fmt(mount_modspath_ok, "failed to mount {}: {}", s_modspath.string(), utils::physfs_error());
+    if(auto mods_arg = cmdline::value("mods")) {
+        s_mods_root = std::filesystem::absolute(mods_arg.value());
+    }
+    else {
+        s_mods_root = s_user_root / MODS_DIRNAME;
+    }
 
-    auto set_write_dir_ok = PHYSFS_setWriteDir(s_userpath.string().c_str());
-    vx::throw_if_not_fmt(set_write_dir_ok, "failed to setwritedir {}: {}", s_userpath.string(), utils::physfs_error());
+    msg::log_info("base_root set to {}", s_base_root.generic_string());
+    msg::log_info("data_root set to {}", s_data_root.generic_string());
+    msg::log_info("user_root set to {}", s_user_root.generic_string());
+    msg::log_info("mods_root set to {}", s_mods_root.generic_string());
+
+    std::filesystem::create_directories(s_user_root);
+    std::filesystem::create_directories(s_mods_root);
+
+    auto mount_data_ok = PHYSFS_mount(reinterpret_cast<const char*>(s_data_root.u8string().c_str()), nullptr, false);
+    vx::throw_if_not_fmt(mount_data_ok, "failed to mount {}: {}", s_data_root.generic_string(), utils::physfs_error());
+
+    std::error_code mods_error;
+    std::filesystem::directory_iterator mods_it(s_mods_root, mods_error);
+
+    if(mods_error) {
+        msg::log_warning("{}: {}", s_mods_root.generic_string(), mods_error.message());
+    }
+    else {
+        std::unordered_set<std::string> mounted;
+
+        for(const auto& entry : mods_it) {
+            std::error_code entry_error;
+            auto directory = entry.is_directory(entry_error);
+
+            if(!directory && !has_mod_extension(entry.path())) {
+                continue;
+            }
+
+            auto name = std::string();
+
+            if(directory) {
+                if(!std::filesystem::exists(entry.path() / "modinfo.conf")) {
+                    continue;
+                }
+
+                name = entry.path().filename().string();
+            }
+            else {
+                name = entry.path().stem().string();
+            }
+
+            if(name.empty()) {
+                continue;
+            }
+
+            if(!mounted.emplace(name).second) {
+                msg::log_warning("{}: duplicate mod name; ignored", name);
+                continue;
+            }
+
+            if(PHYSFS_exists(name.c_str())) {
+                msg::log_warning("{}: shadows content; ignored", name);
+                continue;
+            }
+
+            auto mount_ok = PHYSFS_mount(reinterpret_cast<const char*>(entry.path().u8string().c_str()), name.c_str(), true);
+
+            if(!mount_ok) {
+                msg::log_warning("{}: {}", entry.path().generic_string(), utils::physfs_error());
+            }
+        }
+    }
 
     Image::register_resource();
 
     threading::init();
-}
-
-const std::filesystem::path& core::gamepath(void)
-{
-    return s_gamepath;
-}
-
-const std::filesystem::path& core::userpath(void)
-{
-    return s_userpath;
-}
-
-const std::filesystem::path& core::modspath(void)
-{
-    return s_modspath;
 }
 
 void core::setup_client(int argc, char** argv)
