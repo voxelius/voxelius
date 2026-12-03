@@ -14,14 +14,14 @@ using handle = std::shared_ptr<const T>;
 
 namespace res
 {
-using load_func = const void* (*)(const char* path, std::uint32_t flags);
+using load_func = std::expected<const void*, std::error_code> (*)(const char* path, std::uint32_t flags);
 using free_func = void (*)(const void* resource);
 } // namespace res
 
 namespace res::detail
 {
 void register_loader(const std::type_info& type, load_func load_fn, free_func free_fn);
-handle<void> load_resource(const std::type_info& type, std::string_view path, std::uint32_t flags);
+std::expected<handle<void>, std::error_code> load_resource(const std::type_info& type, std::string_view path, std::uint32_t flags);
 handle<void> find_resource(const std::type_info& type, std::string_view path);
 } // namespace res::detail
 
@@ -34,7 +34,7 @@ void register_loader(load_func load_fn, free_func free_fn);
 namespace res
 {
 template<typename T>
-handle<T> load_by_path(std::string_view path, std::uint32_t flags = 0);
+std::expected<handle<T>, std::error_code> load_by_path(std::string_view path, std::uint32_t flags = 0);
 template<typename T>
 handle<T> find_by_path(std::string_view path);
 } // namespace res
@@ -42,11 +42,12 @@ handle<T> find_by_path(std::string_view path);
 namespace res
 {
 template<typename T>
-handle<T> load(const Identifier& id, std::uint32_t flags = 0);
+std::expected<handle<T>, std::error_code> load(const Identifier& id, std::uint32_t flags = 0);
 template<typename T>
-handle<T> load(const Identifier& id, std::string_view subdirectory, std::uint32_t flags = 0);
+std::expected<handle<T>, std::error_code> load(const Identifier& id, std::string_view subdirectory, std::uint32_t flags = 0);
 template<typename T>
-handle<T> load(const Identifier& id, std::string_view subdirectory, std::string_view extension, std::uint32_t flags = 0);
+std::expected<handle<T>, std::error_code> load(const Identifier& id, std::string_view subdirectory, std::string_view extension,
+    std::uint32_t flags = 0);
 } // namespace res
 
 namespace res
@@ -68,66 +69,62 @@ void hard_purge(void);
 template<typename T>
 void res::register_loader(load_func load_fn, free_func free_fn)
 {
-    res::detail::register_loader(typeid(T), load_fn, free_fn);
+    detail::register_loader(typeid(T), load_fn, free_fn);
 }
 
 template<typename T>
-res::handle<T> res::load_by_path(std::string_view path, std::uint32_t flags)
+std::expected<res::handle<T>, std::error_code> res::load_by_path(std::string_view path, std::uint32_t flags)
 {
-    auto result = res::detail::load_resource(typeid(T), path, flags);
-    return std::reinterpret_pointer_cast<const T>(result);
+    if(auto result = detail::load_resource(typeid(T), path, flags)) {
+        return std::reinterpret_pointer_cast<const T>(result.value());
+    }
+    else {
+        return std::unexpected(result.error());
+    }
 }
 
 template<typename T>
 res::handle<T> res::find_by_path(std::string_view path)
 {
-    auto result = res::detail::find_resource(typeid(T), path);
+    auto result = detail::find_resource(typeid(T), path);
     return std::reinterpret_pointer_cast<const T>(result);
 }
 
 template<typename T>
-res::handle<T> res::load(const Identifier& id, std::uint32_t flags)
+std::expected<res::handle<T>, std::error_code> res::load(const Identifier& id, std::uint32_t flags)
 {
-    auto path = id.as_file_path({});
-    auto result = res::detail::load_resource(typeid(T), path, flags);
-    return std::reinterpret_pointer_cast<const T>(result);
+    return load_by_path<T>(id.as_file_path({}), flags);
 }
 
 template<typename T>
-res::handle<T> res::load(const Identifier& id, std::string_view subdirectory, std::uint32_t flags)
+std::expected<res::handle<T>, std::error_code> res::load(const Identifier& id, std::string_view subdirectory, std::uint32_t flags)
 {
-    auto path = id.as_file_path(subdirectory, {});
-    auto result = res::detail::load_resource(typeid(T), path, flags);
-    return std::reinterpret_pointer_cast<const T>(result);
+    return load_by_path<T>(id.as_file_path(subdirectory, {}), flags);
 }
 
 template<typename T>
-res::handle<T> res::load(const Identifier& id, std::string_view subdirectory, std::string_view extension, std::uint32_t flags)
+std::expected<res::handle<T>, std::error_code> res::load(const Identifier& id, std::string_view subdirectory, std::string_view extension,
+    std::uint32_t flags)
 {
-    auto path = id.as_file_path(subdirectory, extension);
-    auto result = res::detail::load_resource(typeid(T), path, flags);
-    return std::reinterpret_pointer_cast<const T>(result);
+    return load_by_path<T>(id.as_file_path(subdirectory, extension), flags);
 }
 
 template<typename T>
 res::handle<T> res::find(const Identifier& id)
 {
-    auto result = res::detail::find_resource(typeid(T), id.as_file_path({}));
-    return std::reinterpret_pointer_cast<const T>(result);
+    return find_by_path<T>(id.as_file_path({}));
 }
 
 template<typename T>
 res::handle<T> res::find(const Identifier& id, std::string_view subdirectory)
 {
-    auto result = res::detail::find_resource(typeid(T), id.as_file_path(subdirectory, {}));
-    return std::reinterpret_pointer_cast<const T>(result);
+    return find_by_path<T>(id.as_file_path(subdirectory, {}));
 }
 
 template<typename T>
 res::handle<T> res::find(const Identifier& id, std::string_view subdirectory, std::string_view extension)
 {
-    auto result = res::detail::find_resource(typeid(T), id.as_file_path(subdirectory, extension));
-    return std::reinterpret_pointer_cast<const T>(result);
+    return find_by_path<T>(id.as_file_path(subdirectory, extension));
 }
 
 #endif /* BE3E6E7A_D7CE_4392_BEBB_1A7AB35C0124 */

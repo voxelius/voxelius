@@ -36,12 +36,14 @@
 static void on_entity_spawn(const packet::Entity_Spawn& packet)
 {
     auto& registry = globals::world->registry();
-    auto entity = utils::spawn(registry, packet.class_id, packet.entity);
+    auto spawned = utils::spawn(registry, packet.class_id, packet.entity);
 
-    if(!registry.valid(entity)) {
+    if(!spawned.has_value()) {
         session::disconnect(packet::Session_Disconnect::ENTITY_ID_DESYNC);
         return;
     }
+
+    auto entity = spawned.value();
 
     if(entity != packet.entity) {
         session::disconnect(packet::Session_Disconnect::ENTITY_ID_DESYNC);

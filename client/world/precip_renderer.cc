@@ -475,12 +475,12 @@ void precip_renderer::init(void)
 
         auto texture = res::load<Texture2D>(definition.texture, "textures/precip", ".png", RESFLAG_TEX_NEAREST);
 
-        if(texture == nullptr) {
+        if(!texture.has_value()) {
             msg::log_warning("{}: texture load failed", definition.texture.full_string());
             continue;
         }
 
-        s_textures.try_emplace(definition.id, std::move(texture));
+        s_textures.try_emplace(definition.id, texture.value());
     }
 
     constexpr auto STRIDE = static_cast<GLsizei>(sizeof(PrecipVertex));

@@ -72,12 +72,13 @@ static bool parse_component(lua_State* L, int, ModContext*, ClassDefinitionEntry
     luaL_unref(L, LUA_REGISTRYINDEX, config_ref);
 
     if(!config.has_value()) {
+        lua_pushstring(L, config.error().c_str());
         return false;
     }
 
     entry.id = id;
     entry.name = name;
-    entry.config = std::move(config);
+    entry.config = std::move(config.value());
 
     return true;
 }
@@ -202,18 +203,20 @@ static std::optional<entt::entity> spawn_entity(lua_State* L, ModContext* ctx, s
 
     auto entity = utils::spawn(registry, id, L, kv_idx);
 
-    if(!registry.valid(entity)) {
+    if(!entity.has_value()) {
         auto id_string = id.full_string();
+        auto& reason = entity.error();
 
         lua_pushliteral(L, "entities.spawn: ");
         lua_pushlstring(L, id_string.data(), id_string.size());
-        lua_pushliteral(L, ": unable to spawn");
-        lua_concat(L, 3);
+        lua_pushliteral(L, ": ");
+        lua_pushstring(L, reason.c_str());
+        lua_concat(L, 4);
 
         return std::nullopt;
     }
 
-    return entity;
+    return entity.value();
 }
 
 static bool spawn(lua_State* L, ModContext* ctx)

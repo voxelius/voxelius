@@ -17,14 +17,18 @@ constexpr static std::string_view DEFAULT_FILE = "defaults/worlds.yml";
 
 static std::string load_default(void)
 {
+    std::error_code error;
+
     std::string source;
     auto default_path = core::base_root / DEFAULT_FILE;
-    auto loaded = utils::read_file(default_path, source);
-    vx::throw_if_not_fmt(loaded, "{}: unable to read the default world configuration", default_path.generic_string());
+    utils::read_file(default_path, source, error);
+    vx::throw_if_fmt(static_cast<bool>(error), "{}: unable to read the default world configuration: {}", default_path.generic_string(),
+        error.message());
 
     auto user_path = core::user_root / CONFIG_FILE;
-    auto written = utils::write_file(user_path, source);
-    vx::throw_if_not_fmt(written, "{}: unable to write the default world configuration", user_path.generic_string());
+    utils::write_file(user_path, source, error);
+    vx::throw_if_fmt(static_cast<bool>(error), "{}: unable to write the default world configuration: {}", user_path.generic_string(),
+        error.message());
 
     return source;
 }

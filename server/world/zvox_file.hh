@@ -21,8 +21,8 @@ public:
     bool is_empty(void) const;
     bool is_valid(void) const;
 
-    bool read_slot(std::size_t slot, ReadBuffer& buffer);
-    void write_slot(std::size_t slot, const WriteBuffer& buffer);
+    void read_slot(std::size_t slot, ReadBuffer& buffer, std::error_code& error);
+    void write_slot(std::size_t slot, const WriteBuffer& buffer, std::error_code& error);
 
     bool compact(void);
 

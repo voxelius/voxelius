@@ -27,7 +27,7 @@ static bool update_component(unsigned dim, Transform& component)
 }
 
 template<>
-std::any Component<Transform>::prepare(lua_State*, int)
+std::expected<std::any, std::string> Component<Transform>::prepare(lua_State*, int)
 {
     return std::monostate {};
 }

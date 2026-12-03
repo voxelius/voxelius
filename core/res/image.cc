@@ -21,7 +21,7 @@ static int stbi_physfs_eof(void* context)
     return PHYSFS_eof(reinterpret_cast<PHYSFS_File*>(context));
 }
 
-static const void* image_load_fn(const char* path, std::uint32_t flags)
+static std::expected<const void*, std::error_code> image_load_fn(const char* path, std::uint32_t flags)
 {
     assert(path);
 
@@ -35,8 +35,9 @@ static const void* image_load_fn(const char* path, std::uint32_t flags)
     auto file = PHYSFS_openRead(path);
 
     if(file == nullptr) {
-        msg::log_warning("{}: {}", path, utils::physfs_error());
-        return nullptr;
+        auto code = PHYSFS_getLastErrorCode();
+        msg::log_warning("{}: {}", path, PHYSFS_getErrorByCode(code));
+        return std::unexpected(utils::physfs_error_code(code));
     }
 
     int desired_channels;
@@ -57,7 +58,7 @@ static const void* image_load_fn(const char* path, std::uint32_t flags)
 
     if(pixels == nullptr) {
         msg::log_warning("{}: {}", path, stbi_failure_reason());
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto image = new Image;

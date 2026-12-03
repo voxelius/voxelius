@@ -149,23 +149,19 @@ static void decode_entity(entt::registry& registry, ReadBuffer& buffer)
         return;
     }
 
-    auto entity = utils::spawn(registry, class_id);
+    if(auto spawned = utils::spawn(registry, class_id)) {
+        for(const auto& it : components) {
+            auto component_id = component_map::from_name(it.first);
 
-    if(entity == entt::null) {
-        return;
-    }
+            if(component_id == COMPONENT_ID_NULL) {
+                continue;
+            }
 
-    for(const auto& it : components) {
-        auto component_id = component_map::from_name(it.first);
+            ReadBuffer component_buffer;
+            component_buffer.reset(it.second);
 
-        if(component_id == COMPONENT_ID_NULL) {
-            continue;
+            component_map::decode_dat(registry, component_id, spawned.value(), component_buffer);
         }
-
-        ReadBuffer component_buffer;
-        component_buffer.reset(it.second);
-
-        component_map::decode_dat(registry, component_id, entity, component_buffer);
     }
 }
 
@@ -197,7 +193,13 @@ void entity_loader::save(World* world, const ChunkPos& pos, std::span<const entt
     }
 
     std::scoped_lock io_lock(entry->io_mutex);
-    entry->region_file.write_slot(slot, buffer);
+    std::error_code error;
+
+    entry->region_file.write_slot(slot, buffer, error);
+
+    if(error) {
+        msg::log_warning("entities {},{}: {}", pos.x(), pos.z(), error.message());
+    }
 }
 
 void entity_loader::load(World* world, const ChunkPos& pos)
@@ -212,10 +214,17 @@ void entity_loader::load(World* world, const ChunkPos& pos)
     auto entry = get_region(world, region);
 
     ReadBuffer buffer;
+    std::error_code error;
 
     std::scoped_lock io_lock(entry->io_mutex);
+    entry->region_file.read_slot(slot, buffer, error);
 
-    if(!entry->region_file.read_slot(slot, buffer)) {
+    if(error) {
+        msg::log_warning("entities {},{}: {}", pos.x(), pos.z(), error.message());
+        return;
+    }
+
+    if(buffer.empty()) {
         return;
     }
 

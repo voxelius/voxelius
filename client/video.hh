@@ -25,7 +25,7 @@ const std::vector<SDL_DisplayMode>& query_fullscreen_modes(void);
 
 namespace video
 {
-void request_fullscreen(int width, int height, int rate);
+bool request_fullscreen(int width, int height, int rate);
 void request_windowed(int width, int height);
 void request_windowed(void);
 } // namespace video

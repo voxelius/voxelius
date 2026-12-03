@@ -95,20 +95,17 @@ void gui::Background::init(void)
     for(std::size_t i = 0; i < s_textures.size(); ++i) {
         auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, LAYER_INFOS[i].file);
 
-        s_textures[i] = res::load<Texture2D>(id, "textures/gui");
+        if(auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST)) {
+            s_textures[i] = texture.value();
 
-        if(s_textures[i] == nullptr) {
+            auto height = s_textures[i]->height;
+
+            if(s_tile_height == 0) {
+                s_tile_height = height;
+            }
+        }
+        else {
             msg::log_warning("{}: texture load failed", id.full_string());
-            continue;
-        }
-
-        auto height = s_textures[i]->height;
-
-        if(s_tile_height == 0) {
-            s_tile_height = height;
-        }
-        else if(height != s_tile_height) {
-            msg::log_warning("{}: wall height {} does not match {}", id.full_string(), height, s_tile_height);
         }
     }
 }

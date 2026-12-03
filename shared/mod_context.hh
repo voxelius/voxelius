@@ -38,7 +38,7 @@ struct ModVersion final {
 };
 
 struct ModInfo final {
-    static bool parse(const config::Map& map, ModInfo& modinfo);
+    static std::optional<ModInfo> parse(const config::Map& map);
 
     std::string name;
     ModVersion version;

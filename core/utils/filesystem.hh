@@ -3,9 +3,22 @@
 
 namespace utils
 {
+void read_file(const std::filesystem::path& path, std::string& buffer, std::error_code& error);
+void read_file(const std::filesystem::path& path, std::vector<std::byte>& buffer, std::error_code& error);
+void read_file(const std::filesystem::path& path, std::istringstream& stream, std::error_code& error);
+} // namespace utils
+
+namespace utils
+{
 bool read_file(const std::filesystem::path& path, std::string& buffer);
 bool read_file(const std::filesystem::path& path, std::vector<std::byte>& buffer);
 bool read_file(const std::filesystem::path& path, std::istringstream& stream);
+} // namespace utils
+
+namespace utils
+{
+void write_file(const std::filesystem::path& path, std::string_view buffer, std::error_code& error);
+void write_file(const std::filesystem::path& path, std::span<const std::byte> buffer, std::error_code& error);
 } // namespace utils
 
 namespace utils

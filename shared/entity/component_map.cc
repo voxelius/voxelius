@@ -105,15 +105,18 @@ std::string_view component_map::name_of(component_id_type id)
     return s_names[index];
 }
 
-std::any component_map::prepare(component_id_type id, lua_State* L, int config_idx)
+std::expected<std::any, std::string> component_map::prepare(component_id_type id, lua_State* L, int config_idx)
 {
     if(auto functions = find_functions(id)) {
-        return functions->prepare(L, config_idx);
+        if(auto result = functions->prepare(L, config_idx)) {
+            return result.value();
+        }
+        else {
+            return std::unexpected(std::format("{}: {}", name_of(id), result.error()));
+        }
     }
-    else {
-        lua_pushfstring(L, "component not present: %I", static_cast<lua_Integer>(id));
-        return std::any {};
-    }
+
+    return std::unexpected(std::format("{}: component not present", name_of(id)));
 }
 
 bool component_map::attach(entt::registry& registry, component_id_type id, entt::entity entity, const std::any& config)

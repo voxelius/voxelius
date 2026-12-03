@@ -167,7 +167,9 @@ void biome_registry::purge(void)
 
 void biome_registry::resolve_palettes(void)
 {
-    for(auto& def : s_definitions) {
+    for(std::size_t i = 0; i < s_definitions.size(); ++i) {
+        auto& def = s_definitions[i];
+
         const std::array fields = {
             &def.palette_base,
             &def.palette_land_filler,
@@ -182,6 +184,14 @@ void biome_registry::resolve_palettes(void)
             auto family = block_registry::find_family(field->name);
 
             if(family == nullptr) {
+                if(stem == BLOCK_ID_NULL) {
+                    auto biome_name = name_of(static_cast<biome_id_type>(i));
+
+                    if(biome_name.has_value()) {
+                        msg::log_warning("{}: unknown block {} in the palette", biome_name->full_string(), field->name.full_string());
+                    }
+                }
+
                 field->cached = stem;
                 continue;
             }
@@ -208,7 +218,14 @@ void biome_registry::resolve_features(void)
 {
     for(auto& def : s_definitions) {
         for(auto& entry : def.scatter) {
-            entry.cached = res::load<Feature>(entry.feature, "features", ".json");
+            auto feature = res::load<Feature>(entry.feature, "features", ".json");
+
+            if(!feature.has_value()) {
+                msg::log_warning("{}: failed to load feature", entry.feature.full_string());
+                continue;
+            }
+
+            entry.cached = feature.value();
         }
     }
 }

@@ -29,20 +29,11 @@ ReadBuffer::ReadBuffer(PHYSFS_File* file)
     reset(file);
 }
 
-std::size_t ReadBuffer::size(void) const
-{
-    return m_vector.size();
-}
-
-const std::byte* ReadBuffer::data(void) const
-{
-    return m_vector.data();
-}
-
 void ReadBuffer::reset(std::span<const std::byte> data)
 {
     m_vector.assign(data.begin(), data.end());
     m_position = 0;
+    m_failed = false;
 }
 
 void ReadBuffer::reset(const ENetPacket* packet)
@@ -52,6 +43,7 @@ void ReadBuffer::reset(const ENetPacket* packet)
     auto bytes_ptr = reinterpret_cast<const std::byte*>(packet->data);
     m_vector.assign(bytes_ptr, bytes_ptr + packet->dataLength);
     m_position = 0;
+    m_failed = false;
 }
 
 void ReadBuffer::reset(PHYSFS_File* file)
@@ -63,6 +55,7 @@ void ReadBuffer::reset(PHYSFS_File* file)
 
     m_vector.resize(static_cast<std::size_t>(size));
     m_position = 0;
+    m_failed = false;
 
     PHYSFS_seek(file, 0);
     PHYSFS_readBytes(file, m_vector.data(), m_vector.size());
@@ -78,6 +71,7 @@ void ReadBuffer::reset(std::istream& stream)
 
     m_vector.resize(static_cast<std::size_t>(size));
     m_position = 0;
+    m_failed = false;
 
     stream.seekg(0, std::ios::beg);
     stream.read(reinterpret_cast<char*>(m_vector.data()), m_vector.size());
@@ -99,12 +93,13 @@ void ReadBuffer::seek(std::size_t position)
 template<>
 std::byte ReadBuffer::read<std::byte>(void)
 {
-    if(m_position < m_vector.size()) {
+    if(can_read(1)) {
         auto result = m_vector[m_position];
         m_position += 1;
         return result;
     }
 
+    m_failed = true;
     m_position += 1;
     return static_cast<std::byte>(0x00);
 }
@@ -112,12 +107,13 @@ std::byte ReadBuffer::read<std::byte>(void)
 template<>
 std::uint8_t ReadBuffer::read<std::uint8_t>(void)
 {
-    if((m_position + 1) <= m_vector.size()) {
+    if(can_read(1)) {
         auto result = static_cast<std::uint8_t>(m_vector[m_position]);
         m_position += 1;
         return result;
     }
 
+    m_failed = true;
     m_position += 1;
     return 0;
 }
@@ -127,12 +123,15 @@ std::uint16_t ReadBuffer::read<std::uint16_t>(void)
 {
     std::uint16_t result = 0;
 
-    if((m_position + sizeof(result)) <= m_vector.size()) {
+    if(can_read(sizeof(result))) {
         std::memcpy(&result, &m_vector[m_position], sizeof(result));
 
         if constexpr(std::endian::native == std::endian::big) {
             result = std::byteswap(result);
         }
+    }
+    else {
+        m_failed = true;
     }
 
     m_position += sizeof(result);
@@ -144,12 +143,15 @@ std::uint32_t ReadBuffer::read<std::uint32_t>(void)
 {
     std::uint32_t result = 0;
 
-    if((m_position + sizeof(result)) <= m_vector.size()) {
+    if(can_read(sizeof(result))) {
         std::memcpy(&result, &m_vector[m_position], sizeof(result));
 
         if constexpr(std::endian::native == std::endian::big) {
             result = std::byteswap(result);
         }
+    }
+    else {
+        m_failed = true;
     }
 
     m_position += sizeof(result);
@@ -161,12 +163,15 @@ std::uint64_t ReadBuffer::read<std::uint64_t>(void)
 {
     std::uint64_t result = 0;
 
-    if((m_position + sizeof(result)) <= m_vector.size()) {
+    if(can_read(sizeof(result))) {
         std::memcpy(&result, &m_vector[m_position], sizeof(result));
 
         if constexpr(std::endian::native == std::endian::big) {
             result = std::byteswap(result);
         }
+    }
+    else {
+        m_failed = true;
     }
 
     m_position += sizeof(result);
@@ -206,18 +211,28 @@ std::int64_t ReadBuffer::read<std::int64_t>(void)
 template<>
 std::string ReadBuffer::read<std::string>(void)
 {
-    std::string result;
-    result.resize(read<std::uint16_t>());
+    auto length = static_cast<std::size_t>(read<std::uint16_t>());
 
-    for(std::size_t i = 0; i < result.size(); ++i) {
-        if(m_position < m_vector.size()) {
-            result[i] = static_cast<char>(m_vector[m_position]);
-        }
-
-        m_position += 1;
+    if(!can_read(length)) {
+        m_failed = true;
+        return {};
     }
 
+    std::string result(length, char(0x00));
+    read_bytes(std::as_writable_bytes(std::span(result)));
     return result;
+}
+
+std::uint32_t ReadBuffer::read_count(std::size_t record_size)
+{
+    auto count = read<std::uint32_t>();
+
+    if(!has_records(count, record_size)) {
+        m_failed = true;
+        return 0;
+    }
+
+    return count;
 }
 
 template<typename T, std::size_t N>
@@ -270,7 +285,17 @@ template Eigen::Vector<float, 4> ReadBuffer::read_vector<float, 4>(void);
 
 void ReadBuffer::read_bytes(std::span<std::byte> buffer)
 {
-    auto amount_to_read = std::min(buffer.size(), m_vector.size() - m_position);
+    std::size_t remaining = 0;
+
+    if(m_position < m_vector.size()) {
+        remaining = m_vector.size() - m_position;
+    }
+
+    auto amount_to_read = std::min(remaining, buffer.size());
+
+    if(amount_to_read < buffer.size()) {
+        m_failed = true;
+    }
 
     if(amount_to_read > 0) {
         std::copy(m_vector.cbegin() + m_position, m_vector.cbegin() + m_position + amount_to_read, buffer.begin());
@@ -283,6 +308,7 @@ std::vector<std::byte> ReadBuffer::read_compressed(void)
 {
     // Mode, the uncompressed size and the compressed size; the second one sizes the allocation
     if(!has_records(1, sizeof(std::uint8_t) + 2 * sizeof(std::uint32_t))) {
+        m_failed = true;
         return {};
     }
 
@@ -291,11 +317,13 @@ std::vector<std::byte> ReadBuffer::read_compressed(void)
     auto payload_size = static_cast<std::size_t>(read<std::uint32_t>());
 
     if(!has_records(1, payload_size)) {
+        m_failed = true;
         return {};
     }
 
     if(COMPRESSION_NONE == mode) {
         if(payload_size != raw_size) {
+            m_failed = true;
             return {};
         }
 
@@ -317,6 +345,7 @@ std::vector<std::byte> ReadBuffer::read_compressed(void)
         reinterpret_cast<const unsigned char*>(compressed.data()), static_cast<mz_ulong>(payload_size));
 
     if(MZ_OK != status || out_size != raw_size) {
+        m_failed = true;
         return {};
     }
 
@@ -326,16 +355,6 @@ std::vector<std::byte> ReadBuffer::read_compressed(void)
 WriteBuffer::WriteBuffer(const WriteBuffer& other)
 {
     m_vector = other.m_vector;
-}
-
-std::size_t WriteBuffer::size(void) const
-{
-    return m_vector.size();
-}
-
-const std::byte* WriteBuffer::data(void) const
-{
-    return m_vector.data();
 }
 
 void WriteBuffer::reset(void)

@@ -18,8 +18,8 @@ void init(void);
 
 namespace identity
 {
-std::expected<void, std::error_code> import_file(const std::filesystem::path& path);
-std::expected<void, std::error_code> export_file(const std::filesystem::path& path);
+void import_file(const std::filesystem::path& path, std::error_code& error);
+void export_file(const std::filesystem::path& path, std::error_code& error);
 } // namespace identity
 
 #endif /* C2D36F48_363A_4627_8F39_6C1F5C906FBB */

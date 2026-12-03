@@ -10,8 +10,8 @@ public:
     explicit ReadBuffer(PHYSFS_File* file);
     ~ReadBuffer(void) = default;
 
-    std::size_t size(void) const;
-    const std::byte* data(void) const;
+    constexpr std::size_t size(void) const;
+    constexpr const std::byte* data(void) const;
 
     void reset(std::span<const std::byte> data);
     void reset(const ENetPacket* packet);
@@ -21,7 +21,9 @@ public:
     void seek(std::size_t position);
 
     constexpr void rewind(void);
+    constexpr bool empty(void) const;
     constexpr bool is_ended(void) const;
+    constexpr bool failed(void) const;
     constexpr std::size_t tell(void) const;
 
     bool has_records(std::uint32_t count, std::size_t record_size) const;
@@ -29,17 +31,21 @@ public:
     template<typename T>
     T read(void);
 
+    std::uint32_t read_count(std::size_t record_size);
+
     template<typename T, std::size_t N>
     Eigen::Vector<T, N> read_vector(void);
 
     void read_bytes(std::span<std::byte> buffer);
 
-    // Takes back what WriteBuffer::write_compressed put in; the size rides in the buffer
     std::vector<std::byte> read_compressed(void);
 
 private:
+    constexpr bool can_read(std::size_t size) const;
+
     std::vector<std::byte> m_vector;
-    std::size_t m_position;
+    std::size_t m_position { 0 };
+    bool m_failed { false };
 };
 
 class WriteBuffer final {
@@ -48,8 +54,8 @@ public:
     explicit WriteBuffer(const WriteBuffer& other);
     ~WriteBuffer(void) = default;
 
-    std::size_t size(void) const;
-    const std::byte* data(void) const;
+    constexpr std::size_t size(void) const;
+    constexpr const std::byte* data(void) const;
 
     void reset(void);
 
@@ -62,7 +68,6 @@ public:
     template<typename T, std::size_t N>
     void write_vector(const Eigen::Vector<T, N>& value);
 
-    // The compression every network format uses, over whole arrays, so the ratio is chunk-wide
     void write_compressed(std::span<const std::byte> data);
 
     ENetPacket* to_packet(enet_uint32 flags = ENET_PACKET_FLAG_RELIABLE) const;
@@ -74,9 +79,25 @@ private:
     std::vector<std::byte> m_vector;
 };
 
+constexpr std::size_t ReadBuffer::size(void) const
+{
+    return m_vector.size();
+}
+
+constexpr const std::byte* ReadBuffer::data(void) const
+{
+    return m_vector.data();
+}
+
 constexpr void ReadBuffer::rewind(void)
 {
     m_position = 0;
+    m_failed = false;
+}
+
+constexpr bool ReadBuffer::empty(void) const
+{
+    return m_vector.empty();
 }
 
 constexpr bool ReadBuffer::is_ended(void) const
@@ -84,9 +105,29 @@ constexpr bool ReadBuffer::is_ended(void) const
     return m_position >= m_vector.size();
 }
 
+constexpr bool ReadBuffer::failed(void) const
+{
+    return m_failed;
+}
+
 constexpr std::size_t ReadBuffer::tell(void) const
 {
     return m_position;
+}
+
+constexpr bool ReadBuffer::can_read(std::size_t size) const
+{
+    return m_position <= m_vector.size() && size <= m_vector.size() - m_position;
+}
+
+constexpr std::size_t WriteBuffer::size(void) const
+{
+    return m_vector.size();
+}
+
+constexpr const std::byte* WriteBuffer::data(void) const
+{
+    return m_vector.data();
 }
 
 #endif /* C7541CDE_1304_48E6_BC70_123F817E41E3 */

@@ -34,7 +34,9 @@ void gui::VideoSelector::ensure_choices(void)
 void gui::VideoSelector::apply_mode(const mode_type& mode)
 {
     if(mode.has_value()) {
-        video::request_fullscreen(mode->w, mode->h, static_cast<int>(mode->refresh_rate));
+        if(!video::request_fullscreen(mode->w, mode->h, static_cast<int>(mode->refresh_rate))) {
+            msg::log_warning("display mode {}x{}: the mode is smaller than the minimum window size", mode->w, mode->h);
+        }
     }
     else {
         video::request_windowed();

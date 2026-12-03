@@ -162,13 +162,14 @@ static std::optional<BlockModelElement> parse_element(const JSON_Object* object)
     return std::nullopt;
 }
 
-static const void* block_model_load_fn(const char* path, std::uint32_t)
+static std::expected<const void*, std::error_code> block_model_load_fn(const char* path, std::uint32_t)
 {
     std::string source;
+    std::error_code error;
+    utils::read_file_vfs(path, source, error);
 
-    if(!utils::read_file_vfs(path, source)) {
-        msg::log_warning("{}: {}", path, utils::physfs_error());
-        return nullptr;
+    if(error) {
+        return std::unexpected(error);
     }
 
     auto jsonv = json_parse_string(source.c_str());
@@ -176,13 +177,13 @@ static const void* block_model_load_fn(const char* path, std::uint32_t)
 
     if(jsonv == nullptr) {
         msg::log_warning("{}: parse error", path);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     if(json == nullptr) {
         msg::log_warning("{}: malformed JSON", path);
         json_value_free(jsonv);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto textures = json_object_get_array(json, "textures");
@@ -191,7 +192,7 @@ static const void* block_model_load_fn(const char* path, std::uint32_t)
     if(!slots.has_value()) {
         msg::log_warning("{}: invalid or missing textures", path);
         json_value_free(jsonv);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto elements = json_object_get_array(json, "elements");
@@ -200,7 +201,7 @@ static const void* block_model_load_fn(const char* path, std::uint32_t)
     if(elements == nullptr || num_elements == 0) {
         msg::log_warning("{}: invalid or missing elements", path);
         json_value_free(jsonv);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     BlockModel model {};
@@ -212,9 +213,9 @@ static const void* block_model_load_fn(const char* path, std::uint32_t)
         auto element = parse_element(element_object);
 
         if(!element.has_value()) {
-            msg::log_warning("{}: invalid element at index {}", path, i);
             json_value_free(jsonv);
-            return nullptr;
+            msg::log_warning("{}: invalid element at index {}", path, i);
+            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         }
 
         model.elements.push_back(std::move(element.value()));

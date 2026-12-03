@@ -3,8 +3,12 @@
 #include "shared/net/packet_cvar.hh"
 
 #include "core/buffer.hh"
+#include "core/constant.hh"
 #include "core/cvar/binding.hh"
 #include "core/cvar/host.hh"
+
+constexpr static std::size_t MIN_VARIABLE_SIZE = 2 * constant::STRING_PREFIX_SIZE;
+constexpr static std::size_t MIN_COMMAND_SIZE = 2 * constant::STRING_PREFIX_SIZE + sizeof(std::uint16_t);
 
 void packet::Cvar_ServerVars::encode(const Cvar_ServerVars& packet, WriteBuffer& buffer)
 {
@@ -25,7 +29,7 @@ void packet::Cvar_ServerVars::encode(const Cvar_ServerVars& packet, WriteBuffer&
 void packet::Cvar_ServerVars::decode(Cvar_ServerVars& packet, ReadBuffer& buffer)
 {
     packet.full = buffer.read<std::uint8_t>();
-    packet.variables.resize(buffer.read<std::uint32_t>());
+    packet.variables.resize(buffer.read_count(MIN_VARIABLE_SIZE));
 
     for(auto& variable : packet.variables) {
         variable.name = buffer.read<std::string>();
@@ -95,7 +99,7 @@ void packet::Cvar_ServerCmds::encode(const Cvar_ServerCmds& packet, WriteBuffer&
 
 void packet::Cvar_ServerCmds::decode(Cvar_ServerCmds& packet, ReadBuffer& buffer)
 {
-    packet.commands.resize(buffer.read<std::uint32_t>());
+    packet.commands.resize(buffer.read_count(MIN_COMMAND_SIZE));
 
     for(auto& command : packet.commands) {
         command.name = buffer.read<std::string>();

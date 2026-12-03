@@ -73,11 +73,20 @@ void main_menu::init(void)
     screen.add_child(s_background);
 
     auto title_id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "menu_title.png");
-    s_title_texture = res::load<Texture2D>(title_id, "textures/gui");
-    vx::throw_if_not(s_title_texture.get());
 
-    s_title.set_texture(s_title_texture->imgui,
-        ImVec2(static_cast<float>(s_title_texture->width), static_cast<float>(s_title_texture->height)));
+    if(auto texture = res::load<Texture2D>(title_id, "textures/gui")) {
+        s_title_texture = texture.value();
+
+        ImVec2 size;
+        size.x = static_cast<float>(s_title_texture->width);
+        size.y = static_cast<float>(s_title_texture->height);
+
+        s_title.set_texture(s_title_texture->imgui, size);
+    }
+    else {
+        msg::log_warning("{}: failed to load title texture", title_id.full_string());
+    }
+
     s_title.set_version(std::format("Voxelius {}", version::semantic));
     screen.add_child(s_title);
 

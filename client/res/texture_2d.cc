@@ -5,7 +5,7 @@
 #include "core/res/image.hh"
 #include "core/res/resource.hh"
 
-static const void* texture_2d_load_fn(const char* path, std::uint32_t flags)
+static std::expected<const void*, std::error_code> texture_2d_load_fn(const char* path, std::uint32_t flags)
 {
     assert(path);
 
@@ -21,11 +21,11 @@ static const void* texture_2d_load_fn(const char* path, std::uint32_t flags)
 
     auto image = res::load_by_path<Image>(path, image_flags);
 
-    if(image == nullptr) {
-        msg::log_warning("{}: failed to load image", path);
-        return nullptr;
+    if(!image.has_value()) {
+        return std::unexpected(image.error());
     }
 
+    auto source = image.value();
     GLenum format_internal;
     GLenum format_source;
 
@@ -42,7 +42,7 @@ static const void* texture_2d_load_fn(const char* path, std::uint32_t flags)
     glGenTextures(1, &handle);
     glBindTexture(GL_TEXTURE_2D, handle);
 
-    glTexImage2D(GL_TEXTURE_2D, 0, format_internal, image->width, image->height, 0, format_source, GL_UNSIGNED_BYTE, image->pixels);
+    glTexImage2D(GL_TEXTURE_2D, 0, format_internal, source->width, source->height, 0, format_source, GL_UNSIGNED_BYTE, source->pixels);
 
     if(flags & RESFLAG_TEX_NEAREST) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -53,8 +53,8 @@ static const void* texture_2d_load_fn(const char* path, std::uint32_t flags)
     }
 
     auto texture = new Texture2D;
-    texture->width = image->width;
-    texture->height = image->height;
+    texture->width = source->width;
+    texture->height = source->height;
     texture->handle = handle;
     texture->imgui = static_cast<ImTextureID>(texture->handle);
     return texture;

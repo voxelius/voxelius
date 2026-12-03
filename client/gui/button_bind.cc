@@ -46,11 +46,14 @@ static const Texture2D* icon_for(std::optional<input_device> device)
 static res::handle<Texture2D> load_icon(std::string_view name)
 {
     auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, name);
-    auto handle = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST);
 
-    vx::throw_if_not_fmt(static_cast<bool>(handle), "{}: failed to load bind icon", id.full_string());
+    if(auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST)) {
+        return texture.value();
+    }
 
-    return handle;
+    msg::log_warning("{}: failed to load bind icon", id.full_string());
+
+    return nullptr;
 }
 
 void gui::ButtonBind::init(void)
@@ -186,30 +189,32 @@ void gui::ButtonBind::layout_control(void)
     auto& item_spacing = ImGui::GetStyle().ItemSpacing;
 
     auto icon = icon_for(device);
-
     auto icon_height = ImGui::GetFrameHeight();
-    auto icon_width = icon_height * static_cast<float>(icon->width) / static_cast<float>(icon->height);
-    auto icon_stride = icon_width + item_spacing.x;
+    auto icon_stride = 0.0f;
 
+    auto cursor = ImGui::GetCursorPos();
     auto draw_list = ImGui::GetWindowDrawList();
     const auto& platform_io = ImGui::GetPlatformIO();
 
-    auto cursor = ImGui::GetCursorPos();
+    if(icon) {
+        auto icon_width = icon_height * static_cast<float>(icon->width) / static_cast<float>(icon->height);
+        icon_stride = icon_width + item_spacing.x;
 
-    ImGui::SetCursorPosY(cursor.y + (ImGui::GetFrameHeight() - icon_height) * 0.5f);
+        ImGui::SetCursorPosY(cursor.y + (ImGui::GetFrameHeight() - icon_height) * 0.5f);
 
-    if(platform_io.DrawCallback_SetSamplerNearest) {
-        draw_list->AddCallback(platform_io.DrawCallback_SetSamplerNearest, nullptr);
+        if(platform_io.DrawCallback_SetSamplerNearest) {
+            draw_list->AddCallback(platform_io.DrawCallback_SetSamplerNearest, nullptr);
+        }
+
+        ImGui::Image(icon->imgui, ImVec2(icon_width, icon_height));
+
+        if(platform_io.DrawCallback_SetSamplerLinear) {
+            draw_list->AddCallback(platform_io.DrawCallback_SetSamplerLinear, nullptr);
+        }
+
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(cursor.y);
     }
-
-    ImGui::Image(icon->imgui, ImVec2(icon_width, icon_height));
-
-    if(platform_io.DrawCallback_SetSamplerLinear) {
-        draw_list->AddCallback(platform_io.DrawCallback_SetSamplerLinear, nullptr);
-    }
-
-    ImGui::SameLine();
-    ImGui::SetCursorPosY(cursor.y);
 
     if(detail::stone_button(label, label, ImVec2(control_width - icon_stride, ImGui::GetFrameHeight()))) {
         ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;

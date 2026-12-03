@@ -5,7 +5,7 @@
 #include "shared/entity/component_map.hh"
 
 template<>
-std::any Component<Player>::prepare(lua_State*, int)
+std::expected<std::any, std::string> Component<Player>::prepare(lua_State*, int)
 {
     return std::monostate {};
 }

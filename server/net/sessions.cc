@@ -238,18 +238,25 @@ static void on_auth_response(const packet::Auth_Response& packet)
     auto& definition = session->world->definition();
     auto bpos = definition.spawn;
     auto player = utils::spawn_player(registry, bpos);
-    session->player = player;
+
+    if(!player.has_value()) {
+        msg::log_error("{}: unable to spawn the player entity", session->username);
+        sessions::destroy(session, packet::Session_Disconnect::UNSPECIFIED);
+        return;
+    }
+
+    session->player = player.value();
 
     SessionRef ref {};
     ref.ptr = session;
-    registry.emplace<SessionRef>(player, std::move(ref));
+    registry.emplace<SessionRef>(session->player, std::move(ref));
 
     // The player falls and collides before the first move packet arrives
-    auto& move_data = registry.emplace<MoveData>(player);
+    auto& move_data = registry.emplace<MoveData>(session->player);
     move_data.wishdir.setZero();
 
     packet::Entity_Client response_2 {};
-    response_2.entity = player;
+    response_2.entity = session->player;
     protocol::send(response_2, packet.peer);
 }
 
@@ -742,9 +749,9 @@ bool sessions::transfer(Session* session, const std::shared_ptr<ServerWorld>& wo
     session->stream_rebuild = true;
 
     auto& registry = world->registry();
-    auto entity = utils::transfer(old_registry, old_entity, registry);
+    auto transferred = utils::transfer(old_registry, old_entity, registry);
 
-    if(entity == entt::null) {
+    if(!transferred.has_value()) {
         session->world = old_world;
         session->player = old_entity;
         session->view_box = previous_view_box;
@@ -752,6 +759,8 @@ bool sessions::transfer(Session* session, const std::shared_ptr<ServerWorld>& wo
 
         return false;
     }
+
+    auto entity = transferred.value();
 
     if(registry.all_of<Transform>(entity)) {
         registry.patch<Transform>(entity, [&](Transform& transform) {

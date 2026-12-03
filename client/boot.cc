@@ -195,13 +195,14 @@ static res::handle<Texture2D> load_texture(void)
 {
     auto& entry = TEXTURES.at(choose_texture_index());
     auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, entry.value);
-    auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST);
 
-    if(texture == nullptr) {
-        msg::log_warning("{}: boot texture failed to load", id.full_string());
+    if(auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST)) {
+        return texture.value();
     }
 
-    return texture;
+    msg::log_warning("{}: failed to load texture", id.full_string());
+
+    return nullptr;
 }
 
 static void on_log(const msg::Record& record)

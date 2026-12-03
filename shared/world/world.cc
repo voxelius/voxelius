@@ -299,19 +299,21 @@ fluid_id_type World::get_state_fluid(const BlockPos& pos, std::string_view state
 
 bool World::set_block(const ChunkPos& cpos, const LocalPos& lpos, block_id_type id)
 {
-    if(auto chunk = find_chunk(cpos)) {
-        if(chunk->get_block(lpos) == id) {
-            return true;
-        }
+    auto chunk = find_chunk(cpos);
 
-        chunk->set_block(lpos, id);
+    if(chunk == nullptr) {
+        return false;
+    }
 
-        globals::dispatcher.trigger(BlockUpdateEvent(this, utils::to_block(cpos, lpos), id, chunk));
-
+    if(id == chunk->get_block(lpos)) {
         return true;
     }
 
-    return false;
+    chunk->set_block(lpos, id);
+
+    globals::dispatcher.trigger(BlockUpdateEvent(this, utils::to_block(cpos, lpos), id, chunk));
+
+    return true;
 }
 
 bool World::set_block(const BlockPos& pos, block_id_type id)

@@ -10,7 +10,7 @@ struct DirtyMarker final {
 namespace component_map::detail
 {
 struct FunctionTable final {
-    std::any (*prepare)(lua_State* L, int config_idx);
+    std::expected<std::any, std::string> (*prepare)(lua_State* L, int config_idx);
     void (*attach)(entt::registry& registry, entt::entity entity, const std::any& config);
     bool (*patch)(entt::registry& registry, entt::entity entity, lua_State* L, int kv_idx);
     void (*encode_net)(entt::registry& registry, entt::entity entity, WriteBuffer& buffer);
@@ -56,7 +56,7 @@ std::string_view name_of(component_id_type id);
 
 namespace component_map
 {
-std::any prepare(component_id_type id, lua_State* L, int config_idx);
+std::expected<std::any, std::string> prepare(component_id_type id, lua_State* L, int config_idx);
 bool attach(entt::registry& registry, component_id_type id, entt::entity entity, const std::any& config);
 bool patch(entt::registry& registry, component_id_type id, entt::entity entity, lua_State* L, int kv_idx);
 void encode_net(entt::registry& registry, component_id_type id, entt::entity entity, WriteBuffer& buffer);

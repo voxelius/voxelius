@@ -212,7 +212,11 @@ void video::init_late(void)
         int target_rate;
 
         if(3 == std::sscanf(mode.c_str(), "%d:%d:%d", &target_width, &target_height, &target_rate)) {
-            request_fullscreen(target_width, target_height, target_rate);
+            if(!request_fullscreen(target_width, target_height, target_rate)) {
+                msg::log_warning("r_mode {}: the mode is smaller than the minimum window size", mode);
+
+                request_windowed(s_last_windowed_size.x(), s_last_windowed_size.y());
+            }
         }
     }
 
@@ -298,10 +302,11 @@ const std::vector<SDL_DisplayMode>& video::query_fullscreen_modes(void)
     return s_fullscreen_modes;
 }
 
-void video::request_fullscreen(int width, int height, int rate)
+bool video::request_fullscreen(int width, int height, int rate)
 {
-    vx::throw_if(width < constant::MIN_WIDTH);
-    vx::throw_if(height < constant::MIN_HEIGHT);
+    if(width < constant::MIN_WIDTH || height < constant::MIN_HEIGHT) {
+        return false;
+    }
 
     std::size_t best_index = 0;
     auto best_score = std::numeric_limits<int>::max();
@@ -321,7 +326,7 @@ void video::request_fullscreen(int width, int height, int rate)
     }
 
     if(s_fullscreen_modes.empty()) {
-        return;
+        return true;
     }
 
     const auto& best_mode = s_fullscreen_modes[best_index];
@@ -342,6 +347,8 @@ void video::request_fullscreen(int width, int height, int rate)
     s_current_mode.set_value(std::format("{}:{}:{}", best_mode.w, best_mode.h, static_cast<int>(best_mode.refresh_rate)));
 
     msg::log_debug("set mode to: {}x{} ({} Hz)", best_mode.w, best_mode.h, static_cast<int>(best_mode.refresh_rate));
+
+    return true;
 }
 
 void video::request_windowed(int width, int height)

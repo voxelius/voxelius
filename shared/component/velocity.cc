@@ -13,7 +13,7 @@
 #include "shared/utils/lua.hh"
 
 template<>
-std::any Component<Velocity>::prepare(lua_State*, int)
+std::expected<std::any, std::string> Component<Velocity>::prepare(lua_State*, int)
 {
     return std::monostate {};
 }

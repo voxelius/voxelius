@@ -162,7 +162,13 @@ static void write_chunk(const World* world, const ChunkPos& pos, const Chunk::Sn
     Chunk::encode_dat(snapshot, buffer);
 
     std::scoped_lock io_lock(entry->io_mutex);
-    entry->region_file.write_slot(slot, buffer);
+    std::error_code error;
+
+    entry->region_file.write_slot(slot, buffer, error);
+
+    if(error) {
+        msg::log_warning("chunk {},{}: {}", pos.x(), pos.z(), error.message());
+    }
 }
 
 static void finish_save(const std::shared_ptr<World>& world, const ChunkPos& pos)
@@ -205,10 +211,10 @@ static void on_chunk_light(const ChunkLightUpdateEvent& event)
     }
 }
 
-static bool read_region_slot(RegionEntry& entry, std::size_t slot, ReadBuffer& buffer)
+static void read_region_slot(RegionEntry& entry, std::size_t slot, ReadBuffer& buffer, std::error_code& error)
 {
     std::scoped_lock io_lock(entry.io_mutex);
-    return entry.region_file.read_slot(slot, buffer);
+    entry.region_file.read_slot(slot, buffer, error);
 }
 
 RegionEntry::RegionEntry(std::filesystem::path path) : region_file(std::move(path))
@@ -236,8 +242,14 @@ void LoadTask::process(void)
     auto entry = get_region(m_world.get(), region);
 
     ReadBuffer buffer;
+    std::error_code error;
 
-    if(read_region_slot(*entry, slot, buffer)) {
+    read_region_slot(*entry, slot, buffer, error);
+
+    if(error) {
+        msg::log_warning("chunk {},{}: {}", m_pos.x(), m_pos.z(), error.message());
+    }
+    else if(!buffer.empty()) {
         Chunk::decode_dat(m_snapshot, buffer);
         m_found = true;
     }

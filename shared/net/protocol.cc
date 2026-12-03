@@ -62,6 +62,20 @@ static void common_send(ENetPacket* packet, ENetPeer* peer, enet_uint32 channel)
     }
 }
 
+template<typename T>
+static void decode_packet(entt::dispatcher& dispatcher, T& packet, ReadBuffer& buffer, ENetPeer* peer)
+{
+    T::decode(packet, buffer);
+
+    if(buffer.failed()) {
+        return;
+    }
+
+    packet.peer = peer;
+
+    dispatcher.trigger(static_cast<const T&>(packet));
+}
+
 void protocol::decode(entt::dispatcher& dispatcher, const ENetPacket* packet, ENetPeer* peer)
 {
     static ReadBuffer buffer;
@@ -106,178 +120,128 @@ void protocol::decode(entt::dispatcher& dispatcher, const ENetPacket* packet, EN
 
     switch(type) {
         case packet::Status_Request::TYPE:
-            packet::Status_Request::decode(status_request, buffer);
-            status_request.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Status_Request&>(status_request));
+            decode_packet(dispatcher, status_request, buffer, peer);
             break;
 
         case packet::Status_Response::TYPE:
-            packet::Status_Response::decode(status_response, buffer);
-            status_response.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Status_Response&>(status_response));
+            decode_packet(dispatcher, status_response, buffer, peer);
             break;
 
         case packet::Auth_Request::TYPE:
-            packet::Auth_Request::decode(auth_request, buffer);
-            auth_request.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Auth_Request&>(auth_request));
+            decode_packet(dispatcher, auth_request, buffer, peer);
             break;
 
         case packet::Auth_Challenge::TYPE:
-            packet::Auth_Challenge::decode(auth_challenge, buffer);
-            auth_challenge.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Auth_Challenge&>(auth_challenge));
+            decode_packet(dispatcher, auth_challenge, buffer, peer);
             break;
 
         case packet::Auth_Response::TYPE:
-            packet::Auth_Response::decode(auth_response, buffer);
-            auth_response.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Auth_Response&>(auth_response));
+            decode_packet(dispatcher, auth_response, buffer, peer);
             break;
 
         case packet::Auth_Admission::TYPE:
-            packet::Auth_Admission::decode(auth_admission, buffer);
-            auth_admission.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Auth_Admission&>(auth_admission));
+            decode_packet(dispatcher, auth_admission, buffer, peer);
             break;
 
         case packet::Session_Disconnect::TYPE:
-            packet::Session_Disconnect::decode(session_disconnect, buffer);
-            session_disconnect.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Session_Disconnect&>(session_disconnect));
+            decode_packet(dispatcher, session_disconnect, buffer, peer);
             break;
 
         case packet::World_Request::TYPE:
-            packet::World_Request::decode(world_request_chunk, buffer);
-            world_request_chunk.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Request&>(world_request_chunk));
+            decode_packet(dispatcher, world_request_chunk, buffer, peer);
             break;
 
         case packet::World_Blocks::TYPE:
-            packet::World_Blocks::decode(world_chunk_blocks, buffer);
-            world_chunk_blocks.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Blocks&>(world_chunk_blocks));
+            decode_packet(dispatcher, world_chunk_blocks, buffer, peer);
             break;
 
         case packet::World_Biomes::TYPE:
-            packet::World_Biomes::decode(world_chunk_biomes, buffer);
-            world_chunk_biomes.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Biomes&>(world_chunk_biomes));
+            decode_packet(dispatcher, world_chunk_biomes, buffer, peer);
             break;
 
         case packet::World_Columns::TYPE:
-            packet::World_Columns::decode(world_chunk_columns, buffer);
-            world_chunk_columns.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Columns&>(world_chunk_columns));
+            decode_packet(dispatcher, world_chunk_columns, buffer, peer);
             break;
 
         case packet::World_Light::TYPE:
-            packet::World_Light::decode(world_chunk_light, buffer);
-            world_chunk_light.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Light&>(world_chunk_light));
+            decode_packet(dispatcher, world_chunk_light, buffer, peer);
             break;
 
         case packet::World_SetBlock::TYPE:
-            packet::World_SetBlock::decode(world_set_block, buffer);
-            world_set_block.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_SetBlock&>(world_set_block));
+            decode_packet(dispatcher, world_set_block, buffer, peer);
             break;
 
         case packet::World_Column::TYPE:
-            packet::World_Column::decode(world_column, buffer);
-            world_column.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Column&>(world_column));
+            decode_packet(dispatcher, world_column, buffer, peer);
             break;
 
         case packet::World_Timings::TYPE:
-            packet::World_Timings::decode(world_timings, buffer);
-            world_timings.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Timings&>(world_timings));
+            decode_packet(dispatcher, world_timings, buffer, peer);
             break;
 
         case packet::World_Info::TYPE:
-            packet::World_Info::decode(world_info, buffer);
-            world_info.peer = peer;
-            dispatcher.trigger(static_cast<const packet::World_Info&>(world_info));
+            decode_packet(dispatcher, world_info, buffer, peer);
             break;
 
         case packet::Cvar_ServerVars::TYPE:
-            packet::Cvar_ServerVars::decode(cvar_server_vars, buffer);
-            cvar_server_vars.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Cvar_ServerVars&>(cvar_server_vars));
+            decode_packet(dispatcher, cvar_server_vars, buffer, peer);
             break;
 
         case packet::Cvar_ServerCmds::TYPE:
-            packet::Cvar_ServerCmds::decode(cvar_server_cmds, buffer);
-            cvar_server_cmds.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Cvar_ServerCmds&>(cvar_server_cmds));
+            decode_packet(dispatcher, cvar_server_cmds, buffer, peer);
             break;
 
         case packet::Cvar_Command::TYPE:
-            packet::Cvar_Command::decode(cvar_command, buffer);
-            cvar_command.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Cvar_Command&>(cvar_command));
+            decode_packet(dispatcher, cvar_command, buffer, peer);
             break;
 
         case packet::Msg_Log::TYPE:
-            packet::Msg_Log::decode(msg_log, buffer);
-            msg_log.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Msg_Log&>(msg_log));
+            decode_packet(dispatcher, msg_log, buffer, peer);
             break;
 
         case packet::Player_AttackE::TYPE:
-            packet::Player_AttackE::decode(player_attack_e, buffer);
-            player_attack_e.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Player_AttackE&>(player_attack_e));
+            decode_packet(dispatcher, player_attack_e, buffer, peer);
             break;
 
         case packet::Player_AttackB::TYPE:
-            packet::Player_AttackB::decode(player_attack_b, buffer);
-            player_attack_b.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Player_AttackB&>(player_attack_b));
+            decode_packet(dispatcher, player_attack_b, buffer, peer);
             break;
 
         case packet::Player_InteractE::TYPE:
-            packet::Player_InteractE::decode(player_interact_e, buffer);
-            player_interact_e.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Player_InteractE&>(player_interact_e));
+            decode_packet(dispatcher, player_interact_e, buffer, peer);
             break;
 
         case packet::Player_InteractB::TYPE:
-            packet::Player_InteractB::decode(player_interact_b, buffer);
-            player_interact_b.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Player_InteractB&>(player_interact_b));
+            decode_packet(dispatcher, player_interact_b, buffer, peer);
             break;
 
         case packet::Player_MoveData::TYPE:
-            packet::Player_MoveData::decode(player_move_data, buffer);
-            player_move_data.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Player_MoveData&>(player_move_data));
+            decode_packet(dispatcher, player_move_data, buffer, peer);
             break;
 
         case packet::Entity_Spawn::TYPE:
-            packet::Entity_Spawn::decode(entity_spawn, buffer);
-            entity_spawn.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Entity_Spawn&>(entity_spawn));
+            decode_packet(dispatcher, entity_spawn, buffer, peer);
             break;
 
         case packet::Entity_Patch::TYPE:
-            packet::Entity_Patch::decode(entity_patch, buffer);
-            entity_patch.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Entity_Patch&>(entity_patch));
+            decode_packet(dispatcher, entity_patch, buffer, peer);
             break;
 
         case packet::Entity_Remove::TYPE:
-            packet::Entity_Remove::decode(entity_remove, buffer);
-            entity_remove.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Entity_Remove&>(entity_remove));
+            decode_packet(dispatcher, entity_remove, buffer, peer);
             break;
 
         case packet::Entity_Client::TYPE:
-            packet::Entity_Client::decode(entity_client, buffer);
-            entity_client.peer = peer;
-            dispatcher.trigger(static_cast<const packet::Entity_Client&>(entity_client));
+            decode_packet(dispatcher, entity_client, buffer, peer);
             break;
+
+        default:
+            msg::log_debug("dropping a packet of unknown type {}", id);
+            return;
+    }
+
+    if(buffer.failed()) {
+        msg::log_debug("dropping a truncated packet");
     }
 }
 

@@ -58,10 +58,12 @@ static std::unique_ptr<BakedBlockCollision> bake_collision(const BlockDefinition
 
     auto collision = res::load<BlockCollision>(def.bcoll_name, "collisions/block", ".json");
 
-    if(collision == nullptr) {
+    if(!collision.has_value()) {
         msg::log_warning("{}: load failed", def.bcoll_name.full_string());
         return nullptr;
     }
+
+    auto source = collision.value();
 
     auto rot = facing_rotation(def.bcoll_facing);
     auto baked = std::make_unique<BakedBlockCollision>();
@@ -69,7 +71,7 @@ static std::unique_ptr<BakedBlockCollision> bake_collision(const BlockDefinition
     baked->collidable = def.collidable;
     baked->selectable = def.selectable;
 
-    for(const auto& element : collision->elements) {
+    for(const auto& element : source->elements) {
         Eigen::AlignedBox3f transformed = transform_aabb(element, rot, def.bcoll_offset);
         baked->elements.push_back(transformed);
         baked->bounds.extend(transformed);

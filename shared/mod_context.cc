@@ -44,15 +44,15 @@ std::string ModVersion::to_string(const ModVersion& version)
     return std::format("{}.{}.{}", version.major, version.minor, version.patch);
 }
 
-bool ModInfo::parse(const config::Map& map, ModInfo& modinfo)
+std::optional<ModInfo> ModInfo::parse(const config::Map& map)
 {
     auto name = map.value<std::string>("name");
 
     if(!name.has_value() || name->empty()) {
-        msg::log_error("missing required field 'name'");
-        return false;
+        return std::nullopt;
     }
 
+    ModInfo modinfo;
     modinfo.name = std::move(name.value());
     modinfo.hard_depends.clear();
     modinfo.soft_depends.clear();
@@ -115,7 +115,7 @@ bool ModInfo::parse(const config::Map& map, ModInfo& modinfo)
     auto display_desc_value = map.value<std::string>("display_desc");
     modinfo.display_desc = display_desc_value.value_or(std::string {});
 
-    return true;
+    return modinfo;
 }
 
 ModContext::ModContext(ModInfo modinfo) : m_modinfo(std::move(modinfo)), m_status(mod_status::PENDING), m_lua_state(nullptr)

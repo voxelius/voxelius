@@ -28,7 +28,7 @@ void fixed_update_late(void);
 
 namespace host
 {
-bool connect(std::string_view address, std::uint16_t port);
+void connect(std::string_view address, std::uint16_t port, std::error_code& error);
 void disconnect(void);
 } // namespace host
 

@@ -369,18 +369,19 @@ static std::unique_ptr<CachedBlockModel> bake_model(const BlockDefinition& def)
 
     auto model = res::load<BlockModel>(def.model_name, "models/block", ".json");
 
-    if(model == nullptr) {
+    if(!model.has_value()) {
         msg::log_warning("{}: load failed", def.model_name.full_string());
         return nullptr;
     }
 
+    auto source = model.value();
     auto baked = std::make_unique<CachedBlockModel>();
     baked->fully_covered.fill(false);
 
     auto facing_rot = facing_rotation(def.model_facing);
     auto center = Eigen::Vector3f::Constant(0.5f);
 
-    for(auto& element : model->elements) {
+    for(auto& element : source->elements) {
         auto element_rot = element_rotation(element.rotation_angles);
 
         for(auto face : ALL_FACES) {

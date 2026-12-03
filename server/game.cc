@@ -152,7 +152,6 @@ static cvar::status cmd_tpe(const cvar::Context& ctx, std::span<const std::strin
             msg::log_error("tpe: failed to transfer the session into {}", args[1]);
             return cvar::status::UNKNOWN;
         }
-
         return cvar::status::OK;
     }
 
@@ -161,12 +160,14 @@ static cvar::status cmd_tpe(const cvar::Context& ctx, std::span<const std::strin
     }
 
     auto& target_registry = world->registry();
-    auto result = utils::transfer(registry, entity, target_registry);
+    auto transferred = utils::transfer(registry, entity, target_registry);
 
-    if(result == entt::null) {
+    if(!transferred.has_value()) {
         msg::log_error("tpe: failed to transfer entity {}", args[0]);
         return cvar::status::UNKNOWN;
     }
+
+    auto result = transferred.value();
 
     if(target_registry.all_of<Transform>(result)) {
         target_registry.patch<Transform>(result, [&](Transform& transform) {
@@ -206,7 +207,11 @@ void server_game::init_late(void)
     auto& default_world = universe::default_world();
     auto& registry = default_world->registry();
 
-    utils::spawn(registry, Identifier::from_string("builtin:test_entity"));
+    auto test_entity = utils::spawn(registry, Identifier::from_string("builtin:test_entity"));
+
+    if(!test_entity.has_value()) {
+        msg::log_warning("unable to spawn the builtin test entity");
+    }
 
     block_ticks::init();
 

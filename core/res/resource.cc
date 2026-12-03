@@ -34,7 +34,8 @@ void res::detail::register_loader(const std::type_info& type, load_func load_fn,
     s_loaders.insert_or_assign(type_index, std::move(loader));
 }
 
-res::handle<void> res::detail::load_resource(const std::type_info& type, std::string_view path, std::uint32_t flags)
+std::expected<res::handle<void>, std::error_code> res::detail::load_resource(const std::type_info& type, std::string_view path,
+    std::uint32_t flags)
 {
     auto full_path = std::string(path);
     auto type_index = std::type_index(type);
@@ -43,7 +44,7 @@ res::handle<void> res::detail::load_resource(const std::type_info& type, std::st
 
     if(loader == s_loaders.cend()) {
         msg::log_warning("no loader present for <{}>", type.name());
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
     }
 
     auto found = loader->second->resources.find(full_path);
@@ -51,17 +52,11 @@ res::handle<void> res::detail::load_resource(const std::type_info& type, std::st
     if(found == loader->second->resources.cend()) {
         auto raw = loader->second->load_fn(full_path.c_str(), flags);
 
-        if(raw == nullptr) {
-            msg::log_warning("{}<{}>: load failed", full_path, type.name());
-            return nullptr;
+        if(!raw.has_value()) {
+            return std::unexpected(raw.error());
         }
 
-        auto no_delete = [](const void*) {
-            // empty
-        };
-
-        handle<void> resource(raw, no_delete);
-
+        auto resource = handle<void>(raw.value(), [](const void*) { /* empty */ });
         auto loaded = loader->second->resources.insert_or_assign(full_path, std::move(resource));
 
         if(flags & RESFLAG_CACHE) {

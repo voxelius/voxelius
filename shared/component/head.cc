@@ -9,12 +9,12 @@
 #include "shared/utils/lua.hh"
 
 template<>
-std::any Component<Head>::prepare(lua_State* L, int config_idx)
+std::expected<std::any, std::string> Component<Head>::prepare(lua_State* L, int config_idx)
 {
     auto offset = utils::opt_fvec<3>(L, config_idx, { 0.0, 0.0, 0.0 });
 
     if(!offset.has_value()) {
-        return std::any {};
+        return std::unexpected<std::string>("offset: a vector of three numbers is required");
     }
 
     auto offset_value = offset.value();

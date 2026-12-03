@@ -109,8 +109,9 @@ void language::init(void)
     settings::general.add_child(s_language_selector, 0);
 
     std::string source;
-    auto read_ok = utils::read_file_vfs(manifest_path.c_str(), source);
-    vx::throw_if_not_fmt(read_ok, "{}: read failed", manifest_path);
+    std::error_code error;
+    utils::read_file_vfs(manifest_path.c_str(), source, error);
+    vx::throw_if_fmt(static_cast<bool>(error), "{}: read failed: {}", manifest_path, error.message());
 
     auto jsonv = json_parse_string(source.c_str());
     auto json = json_value_get_object(jsonv);

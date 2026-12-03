@@ -223,13 +223,18 @@ void session::connect(std::string_view host, std::uint16_t port, std::uint64_t i
     if(state == SESSION_DISCONNECTED) {
         s_pending_invite = invite;
 
-        if(host::connect(host, port)) {
-            set_state(SESSION_CONNECTING);
-        }
-        else {
+        std::error_code error;
+        host::connect(host, port, error);
+
+        if(error) {
+            msg::log_warning("{}:{}: {}", host, port, error.message());
+
             globals::dispatcher.trigger(SessionErrorEvent(packet::Session_Disconnect::UNSPECIFIED));
 
             handle_disconnect(packet::Session_Disconnect::UNSPECIFIED);
+        }
+        else {
+            set_state(SESSION_CONNECTING);
         }
     }
 }

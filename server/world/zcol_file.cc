@@ -67,10 +67,16 @@ bool ZcolFile::is_valid(void) const
     return m_valid;
 }
 
-bool ZcolFile::read_slot(std::size_t slot, ReadBuffer& buffer)
+void ZcolFile::read_slot(std::size_t slot, ReadBuffer& buffer, std::error_code& error)
 {
-    if(!m_valid || slot >= constant::REGION_AREA) {
-        return false;
+    if(!m_valid) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return;
+    }
+
+    if(slot >= constant::REGION_AREA) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return;
     }
 
     auto offset = m_offsets[slot];
@@ -78,7 +84,9 @@ bool ZcolFile::read_slot(std::size_t slot, ReadBuffer& buffer)
     auto checksum = m_checksums[slot];
 
     if(offset == 0 || length == 0) {
-        return false;
+        buffer.reset(std::span<const std::byte> {});
+        error.clear();
+        return;
     }
 
     std::vector<std::byte> payload;
@@ -88,22 +96,30 @@ bool ZcolFile::read_slot(std::size_t slot, ReadBuffer& buffer)
     m_stream.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
 
     if(!m_stream.good()) {
-        return false;
+        error = std::make_error_code(std::errc::io_error);
+        return;
     }
 
     auto payload_checksum = utils::crc64(payload);
 
-    if(payload_checksum == checksum) {
-        buffer.reset(payload);
-        return true;
+    if(payload_checksum != checksum) {
+        error = std::make_error_code(std::errc::bad_message);
+        return;
     }
 
-    return false;
+    buffer.reset(payload);
+    error.clear();
 }
 
-void ZcolFile::write_slot(std::size_t slot, const WriteBuffer& buffer)
+void ZcolFile::write_slot(std::size_t slot, const WriteBuffer& buffer, std::error_code& error)
 {
-    if(!m_valid || slot >= constant::REGION_AREA) {
+    if(!m_valid) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return;
+    }
+
+    if(slot >= constant::REGION_AREA) {
+        error = std::make_error_code(std::errc::invalid_argument);
         return;
     }
 
@@ -126,13 +142,13 @@ void ZcolFile::write_slot(std::size_t slot, const WriteBuffer& buffer)
     }
     else {
         m_stream.seekp(0, std::ios::end);
-        auto end_position = m_stream.tellp();
-        offset = static_cast<std::uint64_t>(end_position);
+        offset = static_cast<std::uint64_t>(m_stream.tellp());
     }
 
     m_stream.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
 
     if(!m_stream.good()) {
+        error = std::make_error_code(std::errc::io_error);
         return;
     }
 
@@ -141,6 +157,8 @@ void ZcolFile::write_slot(std::size_t slot, const WriteBuffer& buffer)
     m_checksums[slot] = checksum;
 
     save_header();
+
+    error.clear();
 }
 
 std::size_t ZcolFile::header_size(void)

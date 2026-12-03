@@ -36,18 +36,18 @@ static std::optional<std::uint8_t> value_from_string(std::string_view str)
 }
 
 template<>
-std::any Component<MoveMode>::prepare(lua_State* L, int config_idx)
+std::expected<std::any, std::string> Component<MoveMode>::prepare(lua_State* L, int config_idx)
 {
     auto value_str = utils::opt_string(L, config_idx, "value", value_to_string(MoveMode::WALK));
 
     if(!value_str.has_value()) {
-        return std::any {};
+        return std::unexpected<std::string>("value: a string is required");
     }
 
     auto value = value_from_string(value_str.value());
 
     if(!value.has_value()) {
-        return std::any {};
+        return std::unexpected<std::string>("value: must be WALK or FLY");
     }
 
     return value.value();

@@ -65,48 +65,56 @@ static void seal_file(const std::filesystem::path& path)
     }
 }
 
-static bool save_pair(const std::filesystem::path& path, const ed25519::pair_type& pair)
+static void save_pair(const std::filesystem::path& path, const ed25519::pair_type& pair, std::error_code& error)
 {
     auto encoded = encode_pair(pair);
 
-    if(utils::write_file(path, encoded)) {
-        seal_file(path);
-        return true;
+    utils::write_file(path, encoded, error);
+
+    if(error) {
+        return;
     }
 
-    return false;
+    seal_file(path);
 }
 
 static void load_provided(const std::filesystem::path& path)
 {
     std::vector<std::byte> source;
 
-    auto read_ok = utils::read_file(path, source);
-    vx::throw_if_not_fmt(read_ok, "{}: read failed", path.generic_string());
+    std::error_code error;
+    utils::read_file(path, source, error);
+    vx::throw_if_fmt(static_cast<bool>(error), "{}: read failed: {}", path.generic_string(), error.message());
 
     auto decoded = decode_pair(source, s_pair);
     vx::throw_if_not_fmt(decoded, "{}: invalid keypair", path.generic_string());
 }
 
-static void load_stored(const std::filesystem::path& path)
+static void load_stored(const std::filesystem::path& path, std::error_code& error)
 {
-    std::error_code error;
+    std::error_code exists_error;
 
-    if(std::filesystem::exists(path, error)) {
-        std::vector<std::byte> source;
-
-        auto read_ok = utils::read_file(path, source);
-        vx::throw_if_not_fmt(read_ok, "{}: read failed", path.generic_string());
-
-        auto decoded = decode_pair(source, s_pair);
-        vx::throw_if_not_fmt(decoded, "{}: invalid keypair", path.generic_string());
+    if(!std::filesystem::exists(path, exists_error)) {
+        error = std::make_error_code(std::errc::no_such_file_or_directory);
+        return;
     }
-    else {
-        auto seed = ed25519::generate_seed();
-        s_pair = ed25519::generate_pair(seed);
 
-        auto save_ok = save_pair(path, s_pair);
-        vx::throw_if_not_fmt(save_ok, "{}: write failed", path.generic_string());
+    if(exists_error) {
+        error = exists_error;
+        return;
+    }
+
+    std::vector<std::byte> source;
+
+    utils::read_file(path, source, error);
+
+    if(error) {
+        return;
+    }
+
+    if(!decode_pair(source, s_pair)) {
+        error = std::make_error_code(std::errc::invalid_argument);
+        return;
     }
 }
 
@@ -132,7 +140,20 @@ void identity::init(void)
     else {
         s_is_provided = false;
         s_path = core::user_root / STORE_FILE;
-        load_stored(s_path);
+
+        std::error_code error;
+        load_stored(s_path, error);
+
+        if(error) {
+            msg::log_warning("{}: {}", s_path.generic_string(), error.message());
+            msg::log_warning("{}: generating a new identity", s_path.generic_string());
+
+            auto seed = ed25519::generate_seed();
+            s_pair = ed25519::generate_pair(seed);
+
+            save_pair(s_path, s_pair, error);
+            vx::throw_if_fmt(static_cast<bool>(error), "{}: {}", s_path.generic_string(), error.message());
+        }
     }
 
     s_value = utils::crc64(s_pair.first);
@@ -145,49 +166,54 @@ void identity::init(void)
     }
 }
 
-std::expected<void, std::error_code> identity::import_file(const std::filesystem::path& source_path)
+void identity::import_file(const std::filesystem::path& source_path, std::error_code& error)
 {
     if(s_is_provided) {
-        return std::unexpected(std::make_error_code(std::errc::operation_not_permitted));
+        error = std::make_error_code(std::errc::operation_not_permitted);
+        return;
     }
 
     std::vector<std::byte> source;
 
-    if(!utils::read_file(source_path, source)) {
-        return std::unexpected(std::make_error_code(std::errc::io_error));
+    utils::read_file(source_path, source, error);
+
+    if(error) {
+        return;
     }
 
     ed25519::pair_type imported;
 
     if(!decode_pair(source, imported)) {
-        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        error = std::make_error_code(std::errc::invalid_argument);
+        return;
     }
 
-    if(!save_pair(s_path, imported)) {
-        return std::unexpected(std::make_error_code(std::errc::io_error));
+    save_pair(s_path, imported, error);
+
+    if(error) {
+        return;
     }
 
     s_pair = imported;
     s_value = utils::crc64(s_pair.first);
 
     msg::log_info("imported identity from {}", source_path.generic_string());
-
-    return {};
 }
 
-std::expected<void, std::error_code> identity::export_file(const std::filesystem::path& target_path)
+void identity::export_file(const std::filesystem::path& target_path, std::error_code& error)
 {
     if(s_is_provided) {
-        return std::unexpected(std::make_error_code(std::errc::operation_not_permitted));
+        error = std::make_error_code(std::errc::operation_not_permitted);
+        return;
     }
 
     auto encoded = encode_pair(s_pair);
 
-    if(!utils::write_file(target_path, encoded)) {
-        return std::unexpected(std::make_error_code(std::errc::io_error));
+    utils::write_file(target_path, encoded, error);
+
+    if(error) {
+        return;
     }
 
     seal_file(target_path);
-
-    return {};
 }

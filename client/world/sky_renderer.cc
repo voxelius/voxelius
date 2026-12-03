@@ -366,17 +366,20 @@ void sky_renderer::init(void)
     su_CelestialOpacity = s_celestial.add_uniform("u_Opacity");
 
     auto sun_id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "sun");
-    s_sun_texture = res::load<Texture2D>(sun_id, "textures/environment", ".png", RESFLAG_TEX_NEAREST);
+    auto moon_id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "moon");
 
-    if(s_sun_texture == nullptr) {
+    if(auto texture = res::load<Texture2D>(sun_id, "textures/environment", ".png", RESFLAG_TEX_NEAREST); !texture.has_value()) {
         msg::log_warning("{}: texture load failed", sun_id.full_string());
     }
+    else {
+        s_sun_texture = texture.value();
+    }
 
-    auto moon_id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "moon");
-    s_moon_texture = res::load<Texture2D>(moon_id, "textures/environment", ".png", RESFLAG_TEX_NEAREST);
-
-    if(s_moon_texture == nullptr) {
+    if(auto texture = res::load<Texture2D>(moon_id, "textures/environment", ".png", RESFLAG_TEX_NEAREST); !texture.has_value()) {
         msg::log_warning("{}: texture load failed", moon_id.full_string());
+    }
+    else {
+        s_moon_texture = texture.value();
     }
 
     glGenVertexArrays(1, &s_quad_vao);

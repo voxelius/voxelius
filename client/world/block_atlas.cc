@@ -301,12 +301,12 @@ const AtlasStrip* block_atlas::load(std::span<const Identifier> textures)
         for(const auto& id : textures) {
             auto image = res::load<Image>(id, "textures/block");
 
-            if(image == nullptr) {
+            if(!image.has_value()) {
                 msg::log_warning("{}: failed to load image", id.full_string());
                 continue;
             }
 
-            s_pending.push_back(std::move(image));
+            s_pending.push_back(image.value());
             frame_count += 1;
         }
 
@@ -373,12 +373,14 @@ void block_atlas::init_late(void)
 
         auto model = res::load<BlockModel>(def.model_name, "models/block", ".json");
 
-        if(model == nullptr) {
+        if(!model.has_value()) {
             msg::log_warning("{}: failed to load block model", def.model_name.full_string());
             continue;
         }
 
-        for(const auto& slot : model->texture_slots) {
+        auto source = model.value();
+
+        for(const auto& slot : source->texture_slots) {
             auto frames = def.resolve_albedo_slot(slot);
 
             if(!frames.has_value()) {

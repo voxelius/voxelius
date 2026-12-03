@@ -22,8 +22,9 @@ static ImFont* load_font(const char* path, float size, std::vector<std::byte>& f
 {
     assert(!s_font_config.FontDataOwnedByAtlas); // sanyaty check
 
-    auto load_ok = utils::read_file_vfs(path, font_data);
-    vx::throw_if_not_fmt(load_ok, "{}: read failed", path);
+    std::error_code error;
+    utils::read_file_vfs(path, font_data, error);
+    vx::throw_if_fmt(static_cast<bool>(error), "{}: read failed: {}", path, error.message());
 
     auto data_size = static_cast<int>(font_data.size());
     auto font = io.Fonts->AddFontFromMemoryTTF(font_data.data(), data_size, size, &s_font_config, s_glyph_ranges.Data);

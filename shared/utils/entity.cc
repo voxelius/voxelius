@@ -65,19 +65,19 @@ static bool patch_components(entt::registry& registry, entt::entity entity, cons
     return true;
 }
 
-entt::entity utils::spawn(entt::registry& registry, class_id_type class_id, entt::entity hint)
+std::expected<entt::entity, std::string> utils::spawn(entt::registry& registry, class_id_type class_id, entt::entity hint)
 {
     auto def = class_registry::find_definition(class_id);
 
     if(def == nullptr) {
-        return entt::null;
+        return std::unexpected<std::string>("unknown class");
     }
 
     auto entity = create_entity(registry, hint);
 
     if(!registry.valid(entity)) {
         msg::log_critical("if you're reading this, entt has fucked up");
-        return entt::null;
+        return std::unexpected<std::string>("entity creation failed");
     }
 
     auto name = class_registry::name_of(class_id);
@@ -85,7 +85,7 @@ entt::entity utils::spawn(entt::registry& registry, class_id_type class_id, entt
 
     if(!attach_components(registry, entity, def)) {
         registry.destroy(entity);
-        return entt::null;
+        return std::unexpected<std::string>("component attach failed");
     }
 
     attach_class(registry, entity, class_id, std::move(name.value()));
@@ -93,69 +93,68 @@ entt::entity utils::spawn(entt::registry& registry, class_id_type class_id, entt
     return entity;
 }
 
-entt::entity utils::spawn(entt::registry& registry, class_id_type class_id, lua_State* L, int kv_idx, entt::entity hint)
+std::expected<entt::entity, std::string> utils::spawn(entt::registry& registry, class_id_type class_id, lua_State* L, int kv_idx,
+    entt::entity hint)
 {
     auto def = class_registry::find_definition(class_id);
 
     if(def == nullptr) {
-        lua_pushstring(L, "unknown class id");
-        return entt::null;
+        return std::unexpected<std::string>("unknown class");
     }
 
     auto entity = create_entity(registry, hint);
 
     if(!registry.valid(entity)) {
-        lua_pushstring(L, "if you're reading this, entt has fucked up");
-        return entt::null;
+        msg::log_critical("if you're reading this, entt has fucked up");
+        return std::unexpected<std::string>("entity creation failed");
     }
 
     auto name = class_registry::name_of(class_id);
     vx::throw_if_not(name.has_value(), "class_registry got corrupted");
 
     if(!attach_components(registry, entity, def)) {
-        lua_pushstring(L, "failed to attach components");
         registry.destroy(entity);
-        return entt::null;
+        return std::unexpected<std::string>("component attach failed");
     }
 
     attach_class(registry, entity, class_id, std::move(name.value()));
 
     if(!patch_components(registry, entity, def, L, kv_idx)) {
-        lua_pushstring(L, "failed to patch components");
         registry.destroy(entity);
-        return entt::null;
+        return std::unexpected<std::string>("component patch failed");
     }
 
     return entity;
 }
 
-entt::entity utils::spawn(entt::registry& registry, const Identifier& name, entt::entity hint)
+std::expected<entt::entity, std::string> utils::spawn(entt::registry& registry, const Identifier& name, entt::entity hint)
 {
     auto id = class_registry::find(name);
 
     return spawn(registry, id, hint);
 }
 
-entt::entity utils::spawn(entt::registry& registry, const Identifier& name, lua_State* L, int kv_idx, entt::entity hint)
+std::expected<entt::entity, std::string> utils::spawn(entt::registry& registry, const Identifier& name, lua_State* L, int kv_idx,
+    entt::entity hint)
 {
     auto id = class_registry::find(name);
 
     return spawn(registry, id, L, kv_idx, hint);
 }
 
-entt::entity utils::spawn_player(entt::registry& registry, const BlockPos& pos, entt::entity hint)
+std::expected<entt::entity, std::string> utils::spawn_player(entt::registry& registry, const BlockPos& pos, entt::entity hint)
 {
     auto def = class_registry::find_definition(required_class::player);
 
     if(def == nullptr) {
-        return entt::null;
+        return std::unexpected<std::string>("unknown class");
     }
 
     auto entity = create_entity(registry, hint);
 
     if(!registry.valid(entity)) {
         msg::log_critical("if you're reading this, entt has fucked up");
-        return entt::null;
+        return std::unexpected<std::string>("entity creation failed");
     }
 
     auto player_class = class_registry::name_of(required_class::player);
@@ -163,7 +162,7 @@ entt::entity utils::spawn_player(entt::registry& registry, const BlockPos& pos, 
 
     if(!attach_components(registry, entity, def)) {
         registry.destroy(entity);
-        return entt::null;
+        return std::unexpected<std::string>("component attach failed");
     }
 
     attach_class(registry, entity, required_class::player, std::move(player_class.value()));
@@ -179,12 +178,12 @@ entt::entity utils::spawn_player(entt::registry& registry, const BlockPos& pos, 
     return entity;
 }
 
-entt::entity utils::transfer(entt::registry& from, entt::entity entity, entt::registry& to)
+std::expected<entt::entity, std::string> utils::transfer(entt::registry& from, entt::entity entity, entt::registry& to)
 {
     auto class_component = from.try_get<EntityClass>(entity);
 
     if(class_component == nullptr) {
-        return entt::null;
+        return std::unexpected<std::string>("unknown class");
     }
 
     struct SnapshotEntry final {
@@ -205,11 +204,13 @@ entt::entity utils::transfer(entt::registry& from, entt::entity entity, entt::re
         snapshot.emplace_back(std::move(entry));
     });
 
-    auto result = spawn(to, class_component->id);
+    auto spawned = spawn(to, class_component->id);
 
-    if(!to.valid(result)) {
-        return entt::null;
+    if(!spawned.has_value()) {
+        return std::unexpected(spawned.error());
     }
+
+    auto result = spawned.value();
 
     for(auto& entry : snapshot) {
         ReadBuffer buffer(std::span<const std::byte>(entry.data));

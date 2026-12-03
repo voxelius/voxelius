@@ -50,25 +50,25 @@ static Eigen::AlignedBox3f sized_box(float width, float height)
 }
 
 template<>
-std::any Component<Collision>::prepare(lua_State* L, int config_idx)
+std::expected<std::any, std::string> Component<Collision>::prepare(lua_State* L, int config_idx)
 {
     auto step_height = utils::require_number(L, config_idx, "step_height");
 
     if(!step_height.has_value()) {
-        return std::any {};
+        return std::unexpected<std::string>("step_height: a number is required");
     }
 
     auto step_height_value = static_cast<float>(step_height.value());
 
     if(step_height_value < 0.0f) {
-        return std::any {};
+        return std::unexpected<std::string>("step_height: must not be negative");
     }
 
     auto has_min = has_field(L, config_idx, "min");
     auto has_max = has_field(L, config_idx, "max");
 
     if(has_min != has_max) {
-        return std::any {};
+        return std::unexpected<std::string>("min and max must be given together");
     }
 
     Eigen::AlignedBox3f result;
@@ -77,7 +77,7 @@ std::any Component<Collision>::prepare(lua_State* L, int config_idx)
         auto box = parse_box(L, config_idx);
 
         if(!box.has_value()) {
-            return std::any {};
+            return std::unexpected<std::string>("min and max: invalid box");
         }
 
         result = box.value();
@@ -87,21 +87,21 @@ std::any Component<Collision>::prepare(lua_State* L, int config_idx)
         auto height = utils::require_number(L, config_idx, "height");
 
         if(!width.has_value() || !height.has_value()) {
-            return std::any {};
+            return std::unexpected<std::string>("width and height: numbers are required");
         }
 
         auto width_value = static_cast<float>(width.value());
         auto height_value = static_cast<float>(height.value());
 
         if(width_value <= 0.0f || height_value <= 0.0f) {
-            return std::any {};
+            return std::unexpected<std::string>("width and height: must be positive");
         }
 
         result = sized_box(width_value, height_value);
     }
 
     if(!valid_box(result)) {
-        return std::any {};
+        return std::unexpected<std::string>("the collision box is empty");
     }
 
     Collision collision;

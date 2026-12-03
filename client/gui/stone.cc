@@ -23,7 +23,9 @@ void gui::detail::stone_init(void)
     // texture: the loader already warns about the missing file
     auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, "stone_noise.png");
 
-    s_noise = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST);
+    if(auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST)) {
+        s_noise = texture.value();
+    }
 }
 
 void gui::detail::stone_shutdown(void)

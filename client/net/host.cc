@@ -54,10 +54,11 @@ void host::fixed_update_late(void)
     }
 }
 
-bool host::connect(std::string_view address, std::uint16_t port)
+void host::connect(std::string_view address, std::uint16_t port, std::error_code& error)
 {
     if(globals::peer) {
-        return false;
+        error = std::make_error_code(std::errc::already_connected);
+        return;
     }
 
     ENetAddress enet_address {};
@@ -66,12 +67,18 @@ bool host::connect(std::string_view address, std::uint16_t port)
     auto address_str = std::string(address);
 
     if(enet_address_set_host(&enet_address, address_str.c_str()) < 0) {
-        return false;
+        error = std::make_error_code(std::errc::host_unreachable);
+        return;
     }
 
     globals::peer = enet_host_connect(globals::host, &enet_address, protocol::CHANNEL_COUNT, 0);
 
-    return static_cast<bool>(globals::peer);
+    if(globals::peer == nullptr) {
+        error = std::make_error_code(std::errc::io_error);
+        return;
+    }
+
+    error.clear();
 }
 
 void host::disconnect(void)

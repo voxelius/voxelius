@@ -147,13 +147,17 @@ bool WorldColumns::read(const ChunkPosXZ& cpos, Chunk& chunk)
 {
     auto& file = region_file(cpos);
 
-    if(!file.is_valid()) {
+    ReadBuffer buffer;
+    std::error_code error;
+
+    file.read_slot(slot_of(cpos), buffer, error);
+
+    if(error) {
+        msg::log_warning("columns {},{}: {}", cpos.x(), cpos.y(), error.message());
         return false;
     }
 
-    ReadBuffer buffer;
-
-    if(!file.read_slot(slot_of(cpos), buffer)) {
+    if(buffer.empty()) {
         return false;
     }
 
@@ -175,10 +179,6 @@ void WorldColumns::write(const ChunkPosXZ& cpos, const Chunk& chunk)
 {
     auto& file = region_file(cpos);
 
-    if(!file.is_valid()) {
-        return;
-    }
-
     WriteBuffer buffer;
 
     for(const auto& column : chunk.columns) {
@@ -186,7 +186,14 @@ void WorldColumns::write(const ChunkPosXZ& cpos, const Chunk& chunk)
     }
 
     BiomeSlice::encode(chunk.biomes, buffer);
-    file.write_slot(slot_of(cpos), buffer);
+
+    std::error_code error;
+
+    file.write_slot(slot_of(cpos), buffer, error);
+
+    if(error) {
+        msg::log_warning("columns {},{}: {}", cpos.x(), cpos.y(), error.message());
+    }
 }
 
 WorldColumns::Chunk& WorldColumns::ensure(const ChunkPosXZ& cpos)

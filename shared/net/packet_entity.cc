@@ -2,7 +2,7 @@
 
 #include "shared/net/packet_entity.hh"
 
-#include "shared/entity/class_registry.hh"
+constexpr static std::size_t MIN_COMPONENT_SIZE = sizeof(component_id_type) + sizeof(std::uint32_t);
 
 void packet::Entity_Spawn::encode(const Entity_Spawn& packet, WriteBuffer& buffer)
 {
@@ -31,11 +31,12 @@ void packet::Entity_Patch::encode(const Entity_Patch& packet, WriteBuffer& buffe
 void packet::Entity_Patch::decode(Entity_Patch& packet, ReadBuffer& buffer)
 {
     packet.entity = static_cast<entt::entity>(buffer.read<std::uint64_t>());
-    packet.components.resize(buffer.read<std::uint32_t>());
+
+    packet.components.resize(buffer.read_count(MIN_COMPONENT_SIZE));
 
     for(auto& component : packet.components) {
         component.id = buffer.read<std::uint16_t>();
-        component.data.resize(buffer.read<std::uint32_t>());
+        component.data.resize(buffer.read_count(1));
         buffer.read_bytes(component.data);
     }
 }

@@ -166,13 +166,14 @@ static std::optional<std::vector<FeaturePart>> parse_parts(const JSON_Array* arr
     return parts;
 }
 
-static const void* feature_load_fn(const char* path, std::uint32_t)
+static std::expected<const void*, std::error_code> feature_load_fn(const char* path, std::uint32_t)
 {
     std::string source;
+    std::error_code error;
+    utils::read_file_vfs(path, source, error);
 
-    if(!utils::read_file_vfs(path, source)) {
-        msg::log_warning("{}: {}", path, utils::physfs_error());
-        return nullptr;
+    if(error) {
+        return std::unexpected(error);
     }
 
     auto jsonv = json_parse_string(source.c_str());
@@ -180,22 +181,22 @@ static const void* feature_load_fn(const char* path, std::uint32_t)
 
     if(jsonv == nullptr) {
         msg::log_warning("{}: parse error", path);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     if(json == nullptr) {
-        msg::log_warning("{}: malformed JSON", path);
         json_value_free(jsonv);
-        return nullptr;
+        msg::log_warning("{}: malformed JSON", path);
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto palette_array = json_object_get_array(json, "palette");
     auto palette = parse_palette(palette_array);
 
     if(!palette.has_value()) {
-        msg::log_warning("{}: invalid or missing palette", path);
         json_value_free(jsonv);
-        return nullptr;
+        msg::log_warning("{}: invalid or missing palette", path);
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     Eigen::AlignedBox3i bounds;
@@ -204,9 +205,9 @@ static const void* feature_load_fn(const char* path, std::uint32_t)
     auto parts = parse_parts(parts_array, palette.value(), bounds);
 
     if(!parts.has_value()) {
-        msg::log_warning("{}: invalid or missing parts", path);
         json_value_free(jsonv);
-        return nullptr;
+        msg::log_warning("{}: invalid or missing parts", path);
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto feature = new Feature {};

@@ -3,7 +3,9 @@
 #include "shared/mod_loader.hh"
 
 #include "core/config/map.hh"
+#include "core/core.hh"
 #include "core/exception.hh"
+#include "core/utils/filesystem.hh"
 #include "core/utils/physfs.hh"
 
 #include "shared/constant.hh"
@@ -16,38 +18,42 @@
 #include "shared/world/tint_registry.hh"
 #include "shared/world/weather_registry.hh"
 
+constexpr static std::string_view MOD_EXTENSION = ".vmod";
+
 static std::vector<ModContext> s_mods;
 static std::vector<library_opener> s_libraries;
 
+static bool has_mod_extension(const std::filesystem::path& path)
+{
+    auto extension = path.extension().string();
+
+    std::ranges::transform(extension, extension.begin(), [](unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+    });
+
+    return extension == MOD_EXTENSION;
+}
+
+static std::optional<ModInfo> parse_modinfo(std::istringstream& stream)
+{
+    config::Map map;
+    map.load(stream);
+
+    return ModInfo::parse(map);
+}
+
 static std::vector<ModInfo> discover_mods(void)
 {
+    std::error_code error;
+
     std::vector<ModInfo> result;
-    std::unordered_set<std::string> seen;
+    std::unordered_set<std::string> registered;
 
     auto entries = PHYSFS_enumerateFiles("/");
-
-    if(entries == nullptr) {
-        msg::log_warning("mods: {}", utils::physfs_error());
-        return result;
-    }
+    vx::throw_if_fmt(entries == nullptr, "mods: {}", utils::physfs_error());
 
     for(std::size_t i = 0; entries[i]; ++i) {
         auto name = std::string(entries[i]);
-
-        if(!seen.emplace(name).second) {
-            continue;
-        }
-
-        PHYSFS_Stat stat {};
-
-        if(!PHYSFS_stat(name.c_str(), &stat)) {
-            continue;
-        }
-
-        if(stat.filetype != PHYSFS_FILETYPE_DIRECTORY) {
-            continue;
-        }
-
         auto modinfo_path = std::format("{}/modinfo.conf", name);
 
         if(!PHYSFS_exists(modinfo_path.c_str())) {
@@ -55,31 +61,127 @@ static std::vector<ModInfo> discover_mods(void)
         }
 
         std::istringstream stream;
+        utils::read_file_vfs(modinfo_path.c_str(), stream, error);
 
-        if(!utils::read_file_vfs(modinfo_path.c_str(), stream)) {
+        if(error) {
             msg::log_error("{}: unable to read modinfo.conf", name);
             continue;
         }
 
-        config::Map map;
-        map.load(stream);
+        auto info = parse_modinfo(stream);
 
-        ModInfo info {};
-
-        if(!ModInfo::parse(map, info)) {
+        if(!info.has_value()) {
             msg::log_error("{}: malformed modinfo.conf", name);
             continue;
         }
 
-        if(info.name != name) {
-            msg::log_warning("{}: modinfo name {} does not match the mount point; ignored", name, info.name);
+        if(info->name != name) {
+            msg::log_warning("{}: mod name {} does not match the mount point; ignored", name, info->name);
             continue;
         }
 
-        result.emplace_back(std::move(info));
+        auto emplaced = registered.emplace(info->name);
+
+        if(!emplaced.second) {
+            msg::log_error("{}: mod name {} is already used; ignored", name, info->name);
+            continue;
+        }
+
+        result.emplace_back(std::move(info.value()));
     }
 
     PHYSFS_freeList(entries);
+
+    std::filesystem::directory_iterator iterator(core::mods_root, error);
+
+    if(error) {
+        msg::log_warning("{}: {}", core::mods_root.generic_string(), error.message());
+        return result;
+    }
+
+    std::size_t temp_index = 0;
+
+    for(const auto& entry : iterator) {
+        auto is_directory = entry.is_directory(error);
+
+        if(error) {
+            msg::log_warning("{}: {}", entry.path().generic_string(), error.message());
+            continue;
+        }
+
+        if(!is_directory && !has_mod_extension(entry.path())) {
+            continue;
+        }
+
+        std::istringstream stream;
+
+        if(is_directory) {
+            auto modinfo_path = entry.path() / "modinfo.conf";
+
+            if(!std::filesystem::exists(modinfo_path)) {
+                continue;
+            }
+
+            utils::read_file(modinfo_path, stream, error);
+        }
+        else {
+            auto temp_point = std::format("__vmod_{}", temp_index);
+            temp_index += 1;
+
+            while(PHYSFS_exists(temp_point.c_str())) {
+                temp_point = std::format("__vmod_{}", temp_index);
+                temp_index += 1;
+            }
+
+            auto path_text = entry.path().u8string();
+
+            if(!PHYSFS_mount(reinterpret_cast<const char*>(path_text.c_str()), temp_point.c_str(), true)) {
+                msg::log_warning("{}: {}", entry.path().generic_string(), utils::physfs_error());
+                continue;
+            }
+
+            auto modinfo_vfs = std::format("{}/modinfo.conf", temp_point);
+            utils::read_file_vfs(modinfo_vfs.c_str(), stream, error);
+
+            if(!PHYSFS_unmount(reinterpret_cast<const char*>(path_text.c_str()))) {
+                msg::log_warning("{}: {}", entry.path().generic_string(), utils::physfs_error());
+                continue;
+            }
+        }
+
+        if(error) {
+            msg::log_error("{}: unable to read modinfo.conf", entry.path().generic_string());
+            continue;
+        }
+
+        auto info = parse_modinfo(stream);
+
+        if(!info.has_value()) {
+            msg::log_error("{}: malformed modinfo.conf", entry.path().generic_string());
+            continue;
+        }
+
+        if(!registered.emplace(info->name).second) {
+            msg::log_error("{}: mod name {} is already used; ignored", entry.path().generic_string(), info->name);
+            continue;
+        }
+
+        if(PHYSFS_exists(info->name.c_str())) {
+            msg::log_warning("{}: mod name {} shadows content; ignored", entry.path().generic_string(), info->name);
+            registered.erase(info->name);
+            continue;
+        }
+
+        auto path_text = entry.path().u8string();
+
+        if(!PHYSFS_mount(reinterpret_cast<const char*>(path_text.c_str()), info->name.c_str(), true)) {
+            msg::log_warning("{}: {}", entry.path().generic_string(), utils::physfs_error());
+            registered.erase(info->name);
+            continue;
+        }
+
+        result.emplace_back(std::move(info.value()));
+    }
 
     return result;
 }

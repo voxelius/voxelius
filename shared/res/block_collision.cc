@@ -26,13 +26,14 @@ static std::optional<Eigen::AlignedBox3f> parse_aabb(const JSON_Object* object)
     return std::nullopt;
 }
 
-static const void* block_collision_load_fn(const char* path, std::uint32_t)
+static std::expected<const void*, std::error_code> block_collision_load_fn(const char* path, std::uint32_t)
 {
     std::string source;
+    std::error_code error;
+    utils::read_file_vfs(path, source, error);
 
-    if(!utils::read_file_vfs(path, source)) {
-        msg::log_warning("{}: {}", path, utils::physfs_error());
-        return nullptr;
+    if(error) {
+        return std::unexpected(error);
     }
 
     auto jsonv = json_parse_string(source.c_str());
@@ -40,13 +41,13 @@ static const void* block_collision_load_fn(const char* path, std::uint32_t)
 
     if(jsonv == nullptr) {
         msg::log_warning("{}: parse error", path);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     if(json == nullptr) {
         msg::log_warning("{}: malformed JSON", path);
         json_value_free(jsonv);
-        return nullptr;
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
     auto elements = json_object_get_array(json, "elements");
@@ -62,7 +63,7 @@ static const void* block_collision_load_fn(const char* path, std::uint32_t)
         if(!aabb.has_value()) {
             msg::log_warning("{}: invalid element at index {}", path, i);
             json_value_free(jsonv);
-            return nullptr;
+            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         }
 
         collision.bounds.extend(aabb.value());

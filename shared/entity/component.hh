@@ -15,7 +15,7 @@ struct ComponentTable final {
 
 template<typename T>
 struct Component final {
-    static std::any prepare(lua_State* L, int config_idx);
+    static std::expected<std::any, std::string> prepare(lua_State* L, int config_idx);
     static void attach(entt::registry& registry, entt::entity entity, const std::any& config);
     static bool patch(entt::registry& registry, entt::entity entity, lua_State* L, int kv_idx);
     static void encode_dat(entt::registry& registry, entt::entity entity, WriteBuffer& buffer);
