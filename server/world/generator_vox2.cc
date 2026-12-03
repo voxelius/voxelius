@@ -12,7 +12,6 @@
 #include "shared/world/block_registry.hh"
 #include "shared/world/column.hh"
 
-#include "server/utils/climate.hh"
 #include "server/utils/column.hh"
 #include "server/world/biome_source.hh"
 #include "server/world/generator_map.hh"
@@ -26,6 +25,9 @@ constexpr static int MAX_OCTAVES = 16;
 constexpr static int INTERPOLATION_OCTAVES = 8;
 constexpr static int RELIEF_RADIUS = 3;
 constexpr static int BEDROCK_DEPTH = 4;
+
+// A solid run this short may hang above the walkable surface
+constexpr static int SURFACE_ANCHOR_DEPTH = 4;
 
 // FastNoiseLite perlin with unit gradients stays inside +-sqrt(3)/2, and the
 // octave weights 2^0..2^15 sum to 65535, so the density noise never leaves this
@@ -122,7 +124,6 @@ struct Vox2SurfaceContext final {
 struct Vox2CellTerm final {
     float depth_term { 0.0f };
     float scale_term { 0.0f };
-    bool mountain { false };
 };
 
 struct Vox2State final {
@@ -763,7 +764,6 @@ static void build_column(Vox2State* state, ServerWorld* world, BlockPos::value_t
 
             term.depth_term = depth_term;
             term.scale_term = scale_term;
-            term.mountain = center_shape.depth > 0.0f && center_sample.ridge >= settings.ridge_mountain;
 
             zero_low = std::min(zero_low, zero_y);
             zero_high = std::max(zero_high, zero_y);
@@ -823,10 +823,31 @@ static void build_column(Vox2State* state, ServerWorld* world, BlockPos::value_t
         auto surface = Column::UNSET;
 
         for(auto y = settings.max_y; y >= settings.min_y; --y) {
-            if(column_density(values, settings, levels, lpos.x(), y, lpos.y()) > 0.0f) {
-                surface = y;
-                break;
+            if(column_density(values, settings, levels, lpos.x(), y, lpos.y()) <= 0.0f) {
+                continue;
             }
+
+            auto anchored = true;
+
+            for(auto dy = 1; dy <= SURFACE_ANCHOR_DEPTH; dy += 1) {
+                auto below_y = y - dy;
+
+                if(below_y < settings.min_y) {
+                    break;
+                }
+
+                if(column_density(values, settings, levels, lpos.x(), below_y, lpos.y()) <= 0.0f) {
+                    anchored = false;
+                    break;
+                }
+            }
+
+            if(!anchored) {
+                continue;
+            }
+
+            surface = y;
+            break;
         }
 
         if(surface == Column::UNSET) {
@@ -851,9 +872,10 @@ static void build_column(Vox2State* state, ServerWorld* world, BlockPos::value_t
 
     for(std::size_t i = 0; i < constant::CHUNK_AREA; ++i) {
         auto lpos = utils::to_local_xz(i);
-        auto cell_x = static_cast<int>(lpos.x()) / CELL_SIZE;
-        auto cell_z = static_cast<int>(lpos.y()) / CELL_SIZE;
-        auto mountain = terms[cell_z * GRID_SIZE + cell_x].mountain;
+        auto bpos_xz = utils::to_block_xz(ChunkPosXZ(chunk_x, chunk_z), lpos);
+        auto column_shape = shape_at(state, chunk->blocks[i]);
+        auto column_ridge = sample_terrain(state, bpos_xz.x(), bpos_xz.y()).ridge;
+        auto mountain = column_shape.depth > 0.0f && column_ridge >= settings.ridge_mountain + MOUNTAIN_EDGE * 0.5f;
 
         auto entropy_index = static_cast<std::size_t>(lpos.x() + lpos.y() * constant::CHUNK_SIZE);
         auto entropy = entropy_data->at(entropy_index);
