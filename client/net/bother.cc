@@ -262,7 +262,7 @@ void bother::update_late(void)
     }
 }
 
-void bother::ping(unsigned int request_id, std::string_view host, std::uint16_t port)
+void bother::ping(unsigned request_id, std::string_view host, std::uint16_t port)
 {
     JobPing job {};
     job.request_id = request_id;
@@ -273,7 +273,7 @@ void bother::ping(unsigned int request_id, std::string_view host, std::uint16_t 
     s_incoming.emplace_back(std::move(job));
 }
 
-void bother::cancel(unsigned int request_id)
+void bother::cancel(unsigned request_id)
 {
     JobCancel job {};
     job.request_id = request_id;

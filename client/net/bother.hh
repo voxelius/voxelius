@@ -31,8 +31,8 @@ namespace bother
 void init(void);
 void shutdown(void);
 void update_late(void);
-void ping(unsigned int request_id, std::string_view host, std::uint16_t port);
-void cancel(unsigned int request_id);
+void ping(unsigned request_id, std::string_view host, std::uint16_t port);
+void cancel(unsigned request_id);
 } // namespace bother
 
 constexpr unsigned BotherResponseEvent::request_id(void) const

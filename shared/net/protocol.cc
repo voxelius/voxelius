@@ -37,7 +37,7 @@ static void common_broadcast(ENetPacket* packet, ENetHost* host, ENetPeer* excep
 
     if(packet) {
         if(except) {
-            for(unsigned int i = 0; i < host->peerCount; ++i) {
+            for(unsigned i = 0; i < host->peerCount; ++i) {
                 if(host->peers[i].state == ENET_PEER_STATE_CONNECTED) {
                     if(&host->peers[i] == except) {
                         continue;
