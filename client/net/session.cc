@@ -2,16 +2,9 @@
 
 #include "client/net/session.hh"
 
-#include "core/buffer.hh"
-#include "core/cmdline.hh"
-#include "core/core.hh"
 #include "core/cvar/host.hh"
 #include "core/cvar/string.hh"
-#include "core/exception.hh"
-#include "core/msg/log.hh"
-#include "core/utils/crc64.hh"
 #include "core/utils/epoch.hh"
-#include "core/utils/filesystem.hh"
 #include "core/utils/string.hh"
 #include "core/version.hh"
 
@@ -37,6 +30,7 @@
 #include "client/gui/container.hh"
 #include "client/gui/text_box.hh"
 #include "client/net/host.hh"
+#include "client/net/identity.hh"
 #include "client/net/replication.hh"
 #include "client/settings.hh"
 #include "client/video.hh"
@@ -44,32 +38,13 @@
 #include "client/world/columns.hh"
 #include "client/world/skybox.hh"
 
-constexpr static std::string_view KEYPAIR_PATH = "keypair.dat";
-
 session_state session::state;
-std::uint64_t session::identity;
 std::uint16_t session::client_id;
 std::string session::assigned_username;
 
 static cvar::String s_desired_username { "player" };
 static gui::TextBox s_desired_username_gui;
-static ed25519::pair_type s_auth_pair;
 static std::uint64_t s_pending_invite;
-
-static bool read_keypair(const std::filesystem::path& path, ed25519::pair_type& pair)
-{
-    std::vector<std::byte> source;
-
-    if(utils::read_file(path, source)) {
-        ReadBuffer buffer(source);
-        buffer.read_bytes(pair.first);
-        buffer.read_bytes(pair.second);
-
-        return true;
-    }
-
-    return false;
-}
 
 static void set_state(session_state state)
 {
@@ -81,7 +56,6 @@ static void set_state(session_state state)
 static void reset_session(void)
 {
     session::state = SESSION_DISCONNECTED;
-    session::identity = UINT64_MAX;
     session::client_id = UINT16_MAX;
     session::assigned_username.clear();
 
@@ -129,7 +103,7 @@ static void on_host_connect(const HostConnectEvent& event)
     request.version_major = version::major;
     request.version_minor = version::minor;
     request.version_patch = version::patch;
-    request.pkey = s_auth_pair.first;
+    request.pkey = identity::pair.first;
     request.invite_code = s_pending_invite;
     request.biomes_hash = biome_registry::checksum();
     request.blocks_hash = block_registry::checksum();
@@ -177,13 +151,12 @@ static void on_auth_challenge(const packet::Auth_Challenge& packet)
     std::memcpy(nonce.data() + challenge_size, timestamp_str.data(), timestamp_str.size());
 
     packet::Auth_Response response {};
-    response.signature = ed25519::sign(s_auth_pair, nonce);
+    response.signature = ed25519::sign(identity::pair, nonce);
     protocol::send(response, packet.peer);
 }
 
 static void on_auth_admission(const packet::Auth_Admission& packet)
 {
-    session::identity = packet.identity;
     session::client_id = packet.client_id;
     session::assigned_username = packet.username;
 
@@ -195,13 +168,6 @@ static void on_session_disconnect(const packet::Session_Disconnect& packet)
     globals::dispatcher.trigger(SessionErrorEvent(packet.reason));
 
     handle_disconnect(packet.reason);
-}
-
-static cvar::status cmd_whoami(const cvar::Context&, std::span<const std::string_view>)
-{
-    msg::log_info("public key: {}", ed25519::export_pkey(s_auth_pair.first));
-    msg::log_info("identity: {}", utils::crc64(s_auth_pair.first));
-    return cvar::status::OK;
 }
 
 void session::init(void)
@@ -237,32 +203,6 @@ void session::init(void)
     });
 
     settings::general.add_child(s_desired_username_gui, 3);
-
-    auto& whoami_binding = cvar::bind_cmd("whoami");
-    whoami_binding.set_help("Print your public key and identity");
-    whoami_binding.connect<&cmd_whoami>();
-
-    if(auto keypair_arg = cmdline::value("keypair")) {
-        auto keypair_path = std::filesystem::absolute(keypair_arg.value());
-        auto keypair_ok = read_keypair(keypair_path, s_auth_pair);
-        vx::throw_if_not_fmt(keypair_ok, "{}: read failed", keypair_path.generic_string());
-    }
-    else {
-        auto keypair_path = core::user_root / KEYPAIR_PATH;
-        auto keypair_ok = read_keypair(keypair_path, s_auth_pair);
-
-        if(!keypair_ok) {
-            auto seed = ed25519::generate_seed();
-            s_auth_pair = ed25519::generate_pair(seed);
-
-            WriteBuffer buffer;
-            buffer.write_bytes(s_auth_pair.first);
-            buffer.write_bytes(s_auth_pair.second);
-
-            auto bytes = std::span<const std::byte>(buffer.data(), buffer.size());
-            utils::write_file(keypair_path, bytes);
-        }
-    }
 
     globals::dispatcher.sink<HostConnectEvent>().connect<&on_host_connect>();
     globals::dispatcher.sink<HostDisconnectEvent>().connect<&on_host_disconnect>();

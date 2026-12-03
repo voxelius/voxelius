@@ -22,6 +22,7 @@
 #include <concepts>
 #include <cstdio>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>

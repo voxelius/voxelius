@@ -34,6 +34,7 @@
 #include "client/main_menu.hh"
 #include "client/net/bother.hh"
 #include "client/net/host.hh"
+#include "client/net/identity.hh"
 #include "client/net/receive.hh"
 #include "client/net/replication.hh"
 #include "client/net/session.hh"
@@ -262,6 +263,8 @@ static void wrapped_main(int argc, char** argv)
     boot::init();
 
     boot::add("net", "boot.stage.net", 1.0f, [] {
+        identity::init();
+
         bother::init();
 
         host::init();

@@ -32,7 +32,6 @@ private:
 namespace session
 {
 extern session_state state;
-extern std::uint64_t identity;
 extern std::uint16_t client_id;
 extern std::string assigned_username;
 } // namespace session
