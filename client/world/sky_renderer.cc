@@ -70,8 +70,8 @@ static std::size_t su_CelestialTexture;
 static std::size_t su_CelestialTint;
 static std::size_t su_CelestialOpacity;
 
-static res::handle<Texture2D> s_sun_texture;
-static res::handle<Texture2D> s_moon_texture;
+static std::shared_ptr<const Texture2D> s_sun_texture;
+static std::shared_ptr<const Texture2D> s_moon_texture;
 
 static GLuint s_quad_vao;
 static GLuint s_sky_vao;
@@ -216,7 +216,7 @@ static void draw_stars(const Eigen::Matrix4f& sky_view_projection)
     glDrawArrays(GL_TRIANGLES, 0, s_star_vertices);
 }
 
-static void draw_celestial(const res::handle<Texture2D>& texture, const Eigen::Vector3f& direction, const Eigen::Vector3f& tint,
+static void draw_celestial(const std::shared_ptr<const Texture2D>& texture, const Eigen::Vector3f& direction, const Eigen::Vector3f& tint,
     const Eigen::Vector4f& uv_rect, float half_size, float opacity, bool additive, const Eigen::Matrix4f& sky_view_projection)
 {
     if(texture == nullptr || opacity <= 0.001f) {

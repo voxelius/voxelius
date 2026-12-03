@@ -29,7 +29,9 @@ constexpr static std::array LAYER_INFOS = {
     BackgroundLayerInfo { "background_front.png", 13.0f, 1.00f },
 };
 
-static std::array<res::handle<Texture2D>, LAYER_INFOS.size()> s_textures = {};
+constexpr static std::size_t NUM_LAYER_INFOS = LAYER_INFOS.size();
+
+static std::array<std::shared_ptr<const Texture2D>, NUM_LAYER_INFOS> s_textures = {};
 
 // A wall texture is one window tall, so the window picks a whole number of
 // pixels per texel instead of stretching the art; the speed of a wall is given
@@ -92,7 +94,7 @@ void gui::Background::layout_dim(ImVec2 window_pos, ImVec2 window_size)
 
 void gui::Background::init(void)
 {
-    for(std::size_t i = 0; i < s_textures.size(); ++i) {
+    for(std::size_t i = 0; i < NUM_LAYER_INFOS; ++i) {
         auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, LAYER_INFOS[i].file);
 
         if(auto texture = res::load<Texture2D>(id, "textures/gui", RESFLAG_TEX_NEAREST)) {
@@ -155,7 +157,7 @@ void gui::Background::layout(void)
         auto scale = std::max(1.0f, std::ceil(window_size.y / tile_reference));
         auto ratio = window_size.y / tile_reference;
 
-        for(std::size_t i = 0; i < s_textures.size(); ++i) {
+        for(std::size_t i = 0; i < NUM_LAYER_INFOS; ++i) {
             if(s_textures[i] == nullptr) {
                 continue;
             }

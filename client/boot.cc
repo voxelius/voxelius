@@ -94,7 +94,7 @@ static boot_state s_state = boot_state::IDLE;
 static std::chrono::steady_clock::time_point s_start_time;
 static std::chrono::steady_clock::time_point s_state_start;
 
-static res::handle<Texture2D> s_texture;
+static std::shared_ptr<const Texture2D> s_texture;
 static bool s_visible = true;
 static bool s_skip_requested;
 static bool s_quit_requested;
@@ -191,7 +191,7 @@ static std::size_t choose_texture_index(void)
     return candidates.at(dist(random));
 }
 
-static res::handle<Texture2D> load_texture(void)
+static std::shared_ptr<const Texture2D> load_texture(void)
 {
     auto& entry = TEXTURES.at(choose_texture_index());
     auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, entry.value);

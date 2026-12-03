@@ -24,6 +24,11 @@ template<typename T>
 concept derived_task = std::derived_from<T, Task>;
 } // namespace vx
 
+namespace threading
+{
+extern const std::thread::id main_thread_id;
+} // namespace threading
+
 namespace threading::detail
 {
 void submit_new(std::unique_ptr<Task>&& task);

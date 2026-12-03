@@ -13,6 +13,8 @@ static std::unique_ptr<BS::light_thread_pool> s_threads;
 static std::deque<std::unique_ptr<Task>> s_deque;
 static std::deque<std::unique_ptr<Task>> s_finalize_queue;
 
+const std::thread::id threading::main_thread_id = std::this_thread::get_id();
+
 // A ready future proves the worker left task_process; freeing on the status alone dangles
 static bool task_joined(const std::unique_ptr<Task>& task)
 {

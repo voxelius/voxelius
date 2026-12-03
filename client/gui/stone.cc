@@ -15,7 +15,7 @@ constexpr static int NOISE_ALPHA = 96;
 
 constexpr static float POPUP_PAD = 3.0f;
 
-static res::handle<Texture2D> s_noise {};
+static std::shared_ptr<const Texture2D> s_noise {};
 
 void gui::detail::stone_init(void)
 {

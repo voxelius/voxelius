@@ -21,10 +21,9 @@ static int stbi_physfs_eof(void* context)
     return PHYSFS_eof(reinterpret_cast<PHYSFS_File*>(context));
 }
 
-static std::expected<const void*, std::error_code> image_load_fn(const char* path, std::uint32_t flags)
+template<>
+std::expected<const void*, std::error_code> Resource<Image>::load(const std::string& path, std::uint32_t flags)
 {
-    assert(path);
-
     stbi_io_callbacks callbacks;
     callbacks.read = &stbi_physfs_read;
     callbacks.skip = &stbi_physfs_skip;
@@ -32,7 +31,7 @@ static std::expected<const void*, std::error_code> image_load_fn(const char* pat
 
     stbi_set_flip_vertically_on_load(bool(flags & RESFLAG_IMG_FLIP));
 
-    auto file = PHYSFS_openRead(path);
+    auto file = PHYSFS_openRead(path.c_str());
 
     if(file == nullptr) {
         auto code = PHYSFS_getLastErrorCode();
@@ -70,7 +69,8 @@ static std::expected<const void*, std::error_code> image_load_fn(const char* pat
     return image;
 }
 
-static void image_free_fn(const void* resource)
+template<>
+void Resource<Image>::unload(const void* resource)
 {
     assert(resource);
 
@@ -82,5 +82,5 @@ static void image_free_fn(const void* resource)
 
 void Image::register_resource(void)
 {
-    res::register_loader<Image>(&image_load_fn, &image_free_fn);
+    res::register_loader<Image>("Image");
 }

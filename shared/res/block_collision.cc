@@ -26,11 +26,12 @@ static std::optional<Eigen::AlignedBox3f> parse_aabb(const JSON_Object* object)
     return std::nullopt;
 }
 
-static std::expected<const void*, std::error_code> block_collision_load_fn(const char* path, std::uint32_t)
+template<>
+std::expected<const void*, std::error_code> Resource<BlockCollision>::load(const std::string& path, std::uint32_t flags)
 {
     std::string source;
     std::error_code error;
-    utils::read_file_vfs(path, source, error);
+    utils::read_file_vfs(path.c_str(), source, error);
 
     if(error) {
         return std::unexpected(error);
@@ -75,12 +76,13 @@ static std::expected<const void*, std::error_code> block_collision_load_fn(const
     return new BlockCollision(std::move(collision));
 }
 
-static void block_collision_free_fn(const void* resource)
+template<>
+void Resource<BlockCollision>::unload(const void* resource)
 {
     delete static_cast<const BlockCollision*>(resource);
 }
 
 void BlockCollision::register_resource(void)
 {
-    res::register_loader<BlockCollision>(&block_collision_load_fn, &block_collision_free_fn);
+    res::register_loader<BlockCollision>("BlockCollision");
 }

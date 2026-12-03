@@ -8,7 +8,7 @@
 #include "shared/globals.hh"
 
 static vx::hash_map<std::string, component_id_type> s_name_map;
-static vx::hash_map<std::type_index, component_id_type> s_type_map;
+static vx::hash_map<entt::id_type, component_id_type> s_type_map;
 static std::vector<component_map::detail::FunctionTable> s_functions;
 static std::vector<std::string> s_names;
 
@@ -25,14 +25,18 @@ void component_map::hash_config(std::uint64_t& hash, component_id_type id, const
 {
     auto functions = find_functions(id);
 
-    if(functions == nullptr || functions->hash_config == nullptr) {
+    if(functions == nullptr) {
+        return;
+    }
+
+    if(!functions->hash_config) {
         return;
     }
 
     functions->hash_config(hash, config);
 }
 
-component_id_type component_map::detail::add(const std::type_info& type, std::string_view name, FunctionTable functions)
+component_id_type component_map::detail::add(entt::id_type type, std::string_view name, std::string_view type_name, FunctionTable functions)
 {
     if(s_names.empty()) {
         s_functions.push_back({});
@@ -40,32 +44,31 @@ component_id_type component_map::detail::add(const std::type_info& type, std::st
     }
 
     auto name_key = std::string(name);
-    auto type_key = std::type_index(type);
     vx::throw_if_fmt(s_name_map.contains(name_key), "duplicate component_map::add call for name {}", name);
-    vx::throw_if_fmt(s_type_map.contains(type_key), "duplicate component_map::add call for type {}", type.name());
+    vx::throw_if_fmt(s_type_map.contains(type), "duplicate component_map::add call for type {}", type_name);
 
-    vx::throw_if_not(functions.prepare, "missing FunctionTable::prepare");
-    vx::throw_if_not(functions.attach, "missing FunctionTable::attach");
-    vx::throw_if_not(functions.patch, "missing FunctionTable::patch");
-    vx::throw_if_not(functions.encode_net, "missing FunctionTable::encode_net");
-    vx::throw_if_not(functions.decode_net, "missing FunctionTable::decode_net");
-    vx::throw_if_not(functions.encode_dat, "missing FunctionTable::encode_dat");
-    vx::throw_if_not(functions.decode_dat, "missing FunctionTable::decode_dat");
-    vx::throw_if_not(functions.connect, "missing FunctionTable::connect");
+    vx::throw_if_not(static_cast<bool>(functions.prepare), "missing FunctionTable::prepare");
+    vx::throw_if_not(static_cast<bool>(functions.attach), "missing FunctionTable::attach");
+    vx::throw_if_not(static_cast<bool>(functions.patch), "missing FunctionTable::patch");
+    vx::throw_if_not(static_cast<bool>(functions.encode_net), "missing FunctionTable::encode_net");
+    vx::throw_if_not(static_cast<bool>(functions.decode_net), "missing FunctionTable::decode_net");
+    vx::throw_if_not(static_cast<bool>(functions.encode_dat), "missing FunctionTable::encode_dat");
+    vx::throw_if_not(static_cast<bool>(functions.decode_dat), "missing FunctionTable::decode_dat");
+    vx::throw_if_not(static_cast<bool>(functions.connect), "missing FunctionTable::connect");
 
     auto id = static_cast<component_id_type>(s_names.size());
 
     s_name_map.insert_or_assign(name_key, component_id_type(id));
-    s_type_map.insert_or_assign(type_key, component_id_type(id));
+    s_type_map.insert_or_assign(type, component_id_type(id));
     s_functions.emplace_back(std::move(functions));
     s_names.emplace_back(std::move(name_key));
 
     return id;
 }
 
-component_id_type component_map::detail::from_type(const std::type_info& type)
+component_id_type component_map::detail::from_type(entt::id_type type)
 {
-    auto it = s_type_map.find(std::type_index(type));
+    auto it = s_type_map.find(type);
 
     if(it == s_type_map.cend())
         return COMPONENT_ID_NULL;

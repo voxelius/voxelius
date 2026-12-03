@@ -2,6 +2,7 @@
 
 #include "shared/world/biome_registry.hh"
 
+#include "core/res/resource.hh"
 #include "core/utils/crc64.hh"
 
 #include "shared/mod_context.hh"

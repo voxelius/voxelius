@@ -1,83 +1,98 @@
 #include "core/pch.hh"
 
+#include "core/exception.hh"
 #include "core/res/resource.hh"
+#include "core/threading.hh"
 
-struct Loader final {
-    res::load_func load_fn;
-    res::free_func free_fn;
-
-    vx::hash_map<std::string, res::handle<void>> resources;
-
-    std::vector<res::handle<void>> cache;
-
-    std::string classname;
+struct ResourceEntry final {
+    std::shared_ptr<const void> handle;
+    std::uint32_t first_flags;
 };
 
-static vx::hash_map<std::type_index, std::unique_ptr<Loader>> s_loaders;
+struct Loader final {
+    entt::delegate<std::expected<const void*, std::error_code>(const std::string&, std::uint32_t)> load;
+    entt::delegate<void(const void*)> unload;
 
-void res::detail::register_loader(const std::type_info& type, load_func load_fn, free_func free_fn)
+    vx::hash_map<std::string, ResourceEntry> resources;
+    std::vector<std::shared_ptr<const void>> cache;
+    std::string debug_name;
+};
+
+static vx::hash_map<entt::id_type, std::unique_ptr<Loader>> s_loaders;
+
+void res::detail::register_loader(entt::id_type type, LoaderInfo&& info)
 {
-    assert(load_fn);
-    assert(free_fn);
+    assert(threading::main_thread_id == std::this_thread::get_id());
+
+    vx::throw_if_not_fmt(static_cast<bool>(info.load), "{}: missing load", info.debug_name);
+    vx::throw_if_not_fmt(static_cast<bool>(info.unload), "{}: missing unload", info.debug_name);
+    vx::throw_if_fmt(s_loaders.contains(type), "loader already registered for <{}>", info.debug_name);
 
     auto loader = std::make_unique<Loader>();
-    loader->classname = type.name();
-    loader->load_fn = load_fn;
-    loader->free_fn = free_fn;
+    loader->load = std::move(info.load);
+    loader->unload = std::move(info.unload);
+    loader->debug_name = std::move(info.debug_name);
 
-    std::type_index type_index(type);
+    msg::log_debug("registering new loader for <{}> ({:04X})", loader->debug_name, type);
 
-    assert(0 == s_loaders.count(type_index));
-
-    msg::log_debug("registering new loader for <{}>", loader->classname);
-
-    s_loaders.insert_or_assign(type_index, std::move(loader));
+    s_loaders.insert_or_assign(type, std::move(loader));
 }
 
-std::expected<res::handle<void>, std::error_code> res::detail::load_resource(const std::type_info& type, std::string_view path,
+std::expected<std::shared_ptr<const void>, std::error_code> res::detail::load(entt::id_type type, std::string_view path,
     std::uint32_t flags)
 {
-    auto full_path = std::string(path);
-    auto type_index = std::type_index(type);
+    assert(threading::main_thread_id == std::this_thread::get_id());
 
-    auto loader = s_loaders.find(type_index);
+    auto full_path = std::string(path);
+
+    auto loader = s_loaders.find(type);
 
     if(loader == s_loaders.cend()) {
-        msg::log_warning("no loader present for <{}>", type.name());
+        msg::log_warning("no loader present for {:04X}", type);
         return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
     }
 
     auto found = loader->second->resources.find(full_path);
 
     if(found == loader->second->resources.cend()) {
-        auto raw = loader->second->load_fn(full_path.c_str(), flags);
+        auto raw = loader->second->load(full_path, flags);
 
         if(!raw.has_value()) {
             return std::unexpected(raw.error());
         }
 
-        auto resource = handle<void>(raw.value(), [](const void*) { /* empty */ });
-        auto loaded = loader->second->resources.insert_or_assign(full_path, std::move(resource));
+        ResourceEntry entry;
+        entry.handle = std::shared_ptr<const void>(raw.value(), [](const void* ptr) { /* empty */ });
+        entry.first_flags = flags;
+
+        auto loaded = loader->second->resources.insert_or_assign(full_path, std::move(entry));
 
         if(flags & RESFLAG_CACHE) {
-            loader->second->cache.push_back(loaded.first->second);
+            loader->second->cache.push_back(loaded.first->second.handle);
         }
 
-        return loaded.first->second;
+        return loaded.first->second.handle;
     }
 
-    return found->second;
+    // The cache is keyed by path alone, so this hands back the variant that was
+    // loaded first; the flags of this request have no effect on the result
+    if(found->second.first_flags != flags) {
+        msg::log_warning("{}: cached with flags {:08X}, requested with {:08X}", full_path, found->second.first_flags, flags);
+    }
+
+    return found->second.handle;
 }
 
-res::handle<void> res::detail::find_resource(const std::type_info& type, std::string_view path)
+std::shared_ptr<const void> res::detail::find(entt::id_type type, std::string_view path)
 {
-    auto full_path = std::string(path);
-    auto type_index = std::type_index(type);
+    assert(threading::main_thread_id == std::this_thread::get_id());
 
-    auto loader = s_loaders.find(type_index);
+    auto full_path = std::string(path);
+
+    auto loader = s_loaders.find(type);
 
     if(loader == s_loaders.cend()) {
-        msg::log_warning("no loader present for <{}>", type.name());
+        msg::log_warning("no loader present for {:04X}", type);
         return nullptr;
     }
 
@@ -87,11 +102,13 @@ res::handle<void> res::detail::find_resource(const std::type_info& type, std::st
         return nullptr;
     }
 
-    return found->second;
+    return found->second.handle;
 }
 
 void res::soft_purge(bool include_cached)
 {
+    assert(threading::main_thread_id == std::this_thread::get_id());
+
     for(const auto& it : s_loaders) {
         auto& loader = it.second;
 
@@ -107,10 +124,10 @@ void res::soft_purge(bool include_cached)
         auto iter = loader->resources.begin();
 
         while(iter != loader->resources.end()) {
-            if(iter->second.use_count() <= 1) {
-                msg::log_debug("releasing {}<{}>", iter->first, loader->classname);
+            if(iter->second.handle.use_count() <= 1) {
+                msg::log_debug("releasing {}<{}>", iter->first, loader->debug_name);
 
-                loader->free_fn(iter->second.get());
+                loader->unload(iter->second.handle.get());
 
                 iter = loader->resources.erase(iter);
             }
@@ -123,6 +140,8 @@ void res::soft_purge(bool include_cached)
 
 void res::hard_purge(void)
 {
+    assert(threading::main_thread_id == std::this_thread::get_id());
+
     for(auto& outer : s_loaders) {
         auto& loader = outer.second;
 
@@ -130,15 +149,15 @@ void res::hard_purge(void)
 
         for(auto& inner : loader->resources) {
             auto& path = inner.first;
-            auto& handle = inner.second;
+            auto& handle = inner.second.handle;
 
             if(handle.use_count() > 1) {
-                msg::log_warning("zombie resource: {}<{}> use_count={}", path, loader->classname, handle.use_count());
+                msg::log_warning("zombie resource: {}<{}> use_count={}", path, loader->debug_name, handle.use_count());
             }
 
-            msg::log_debug("releasing {}<{}>", path, loader->classname);
+            msg::log_debug("releasing {}<{}>", path, loader->debug_name);
 
-            loader->free_fn(handle.get());
+            loader->unload(handle.get());
         }
 
         loader->resources.clear();

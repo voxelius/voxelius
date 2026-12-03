@@ -16,11 +16,11 @@
 
 gui::ButtonBind* gui::ButtonBind::current = nullptr;
 
-static res::handle<Texture2D> s_icon_kbutton;
-static res::handle<Texture2D> s_icon_mbutton;
-static res::handle<Texture2D> s_icon_mwheel;
-static res::handle<Texture2D> s_icon_gbutton;
-static res::handle<Texture2D> s_icon_missing;
+static std::shared_ptr<const Texture2D> s_icon_kbutton;
+static std::shared_ptr<const Texture2D> s_icon_mbutton;
+static std::shared_ptr<const Texture2D> s_icon_mwheel;
+static std::shared_ptr<const Texture2D> s_icon_gbutton;
+static std::shared_ptr<const Texture2D> s_icon_missing;
 
 static const Texture2D* icon_for(std::optional<input_device> device)
 {
@@ -43,7 +43,7 @@ static const Texture2D* icon_for(std::optional<input_device> device)
     return s_icon_missing.get();
 }
 
-static res::handle<Texture2D> load_icon(std::string_view name)
+static std::shared_ptr<const Texture2D> load_icon(std::string_view name)
 {
     auto id = Identifier::from_parts(constant::BUILTIN_NAME_SPACE, name);
 

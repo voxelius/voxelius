@@ -1,8 +1,6 @@
 #ifndef EA7EF9C5_B33B_4042_8C62_E039B82743C3
 #define EA7EF9C5_B33B_4042_8C62_E039B82743C3
 
-#include "core/res/resource.hh"
-
 #include "shared/coord.hh"
 #include "shared/world/block.hh"
 
@@ -13,7 +11,7 @@ struct Feature;
 struct FeatureInstance final {
     BlockPos origin;
     block_face facing;
-    res::handle<Feature> feature;
+    std::shared_ptr<const Feature> feature;
 };
 
 struct PlacementContext final {

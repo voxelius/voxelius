@@ -166,11 +166,12 @@ static std::optional<std::vector<FeaturePart>> parse_parts(const JSON_Array* arr
     return parts;
 }
 
-static std::expected<const void*, std::error_code> feature_load_fn(const char* path, std::uint32_t)
+template<>
+std::expected<const void*, std::error_code> Resource<Feature>::load(const std::string& path, std::uint32_t flags)
 {
     std::string source;
     std::error_code error;
-    utils::read_file_vfs(path, source, error);
+    utils::read_file_vfs(path.c_str(), source, error);
 
     if(error) {
         return std::unexpected(error);
@@ -216,12 +217,13 @@ static std::expected<const void*, std::error_code> feature_load_fn(const char* p
     return feature;
 }
 
-static void feature_free_fn(const void* ptr)
+template<>
+void Resource<Feature>::unload(const void* ptr)
 {
     delete reinterpret_cast<const Feature*>(ptr);
 }
 
 void Feature::register_resource(void)
 {
-    res::register_loader<Feature>(&feature_load_fn, &feature_free_fn);
+    res::register_loader<Feature>("Feature");
 }

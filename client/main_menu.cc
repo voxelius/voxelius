@@ -32,7 +32,7 @@ gui::Screen main_menu::screen;
 
 static gui::Background s_background;
 
-static res::handle<Texture2D> s_title_texture;
+static std::shared_ptr<const Texture2D> s_title_texture;
 static gui::ChoicePopup s_popup_mods;
 static gui::ChoicePopup s_popup_quit;
 static gui::Menu s_menu;

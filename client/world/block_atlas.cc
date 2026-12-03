@@ -32,7 +32,7 @@ const AtlasStrip* block_atlas::stub_check = nullptr;
 static bool s_compiled = false;
 static std::deque<AtlasStrip> s_strips;
 static vx::hash_map<std::uint64_t, AtlasStrip*> s_lookup;
-static std::vector<res::handle<Image>> s_pending;
+static std::vector<std::shared_ptr<const Image>> s_pending;
 
 static std::uint64_t span_hash(std::span<const Identifier> textures)
 {
@@ -45,7 +45,7 @@ static std::uint64_t span_hash(std::span<const Identifier> textures)
     return hash;
 }
 
-static std::vector<std::byte> extrude(const res::handle<Image>& image, int padding)
+static std::vector<std::byte> extrude(const std::shared_ptr<const Image>& image, int padding)
 {
     auto pw = static_cast<std::size_t>(padding * 2 + image->width);
     auto ph = static_cast<std::size_t>(padding * 2 + image->height);
@@ -132,7 +132,7 @@ static void stub_image_deleter(Image* image)
     delete image;
 }
 
-static res::handle<Image> make_stub_image(const Eigen::Vector4i& color_a, const Eigen::Vector4i& color_b)
+static std::shared_ptr<const Image> make_stub_image(const Eigen::Vector4i& color_a, const Eigen::Vector4i& color_b)
 {
     auto image = new Image {};
     image->width = STUB_SIZE;
@@ -164,7 +164,7 @@ static res::handle<Image> make_stub_image(const Eigen::Vector4i& color_a, const 
         }
     }
 
-    return res::handle<Image>(std::move(image), &stub_image_deleter);
+    return std::shared_ptr<const Image>(std::move(image), &stub_image_deleter);
 }
 
 static AtlasStrip* make_stub_strip(const Eigen::Vector4i& color_a, const Eigen::Vector4i& color_b)

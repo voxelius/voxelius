@@ -5,10 +5,9 @@
 #include "core/res/image.hh"
 #include "core/res/resource.hh"
 
-static std::expected<const void*, std::error_code> texture_2d_load_fn(const char* path, std::uint32_t flags)
+template<>
+std::expected<const void*, std::error_code> Resource<Texture2D>::load(const std::string& path, std::uint32_t flags)
 {
-    assert(path);
-
     std::uint32_t image_flags = 0;
 
     if(flags & RESFLAG_TEX_FLIP) {
@@ -60,7 +59,8 @@ static std::expected<const void*, std::error_code> texture_2d_load_fn(const char
     return texture;
 }
 
-static void texture_2d_free_fn(const void* resource)
+template<>
+void Resource<Texture2D>::unload(const void* resource)
 {
     auto texture = reinterpret_cast<const Texture2D*>(resource);
     glDeleteTextures(1, &texture->handle);
@@ -69,5 +69,5 @@ static void texture_2d_free_fn(const void* resource)
 
 void Texture2D::register_resource(void)
 {
-    res::register_loader<Texture2D>(&texture_2d_load_fn, &texture_2d_free_fn);
+    res::register_loader<Texture2D>("Texture2D");
 }

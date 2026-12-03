@@ -162,11 +162,12 @@ static std::optional<BlockModelElement> parse_element(const JSON_Object* object)
     return std::nullopt;
 }
 
-static std::expected<const void*, std::error_code> block_model_load_fn(const char* path, std::uint32_t)
+template<>
+std::expected<const void*, std::error_code> Resource<BlockModel>::load(const std::string& path, std::uint32_t flags)
 {
     std::string source;
     std::error_code error;
-    utils::read_file_vfs(path, source, error);
+    utils::read_file_vfs(path.c_str(), source, error);
 
     if(error) {
         return std::unexpected(error);
@@ -226,12 +227,13 @@ static std::expected<const void*, std::error_code> block_model_load_fn(const cha
     return new BlockModel(std::move(model));
 }
 
-static void block_model_free_fn(const void* data)
+template<>
+void Resource<BlockModel>::unload(const void* data)
 {
     delete reinterpret_cast<const BlockModel*>(data);
 }
 
 void BlockModel::register_resource(void)
 {
-    res::register_loader<BlockModel>(&block_model_load_fn, &block_model_free_fn);
+    res::register_loader<BlockModel>("BlockModel");
 }

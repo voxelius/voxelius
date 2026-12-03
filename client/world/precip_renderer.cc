@@ -94,7 +94,7 @@ static GLuint s_vbo;
 static std::vector<PrecipVertex> s_vertices;
 static std::vector<PrecipColumn> s_columns;
 static std::vector<DrawRange> s_ranges;
-static vx::hash_map<precip_type_id, res::handle<Texture2D>> s_textures;
+static vx::hash_map<precip_type_id, std::shared_ptr<const Texture2D>> s_textures;
 static std::vector<tint_id_type> s_tint_ids;
 
 static cvar::Boolean s_precip { true };

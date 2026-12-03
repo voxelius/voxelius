@@ -4,8 +4,9 @@
 #include "server/world/carver.hh"
 
 struct CarverDefinition final {
-    std::shared_ptr<void> (*create_state)(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where);
-    void (*carve)(void* state, ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, const ColumnSlice& columns);
+    entt::delegate<std::shared_ptr<void>(ryml::ConstNodeRef settings, const WorldDefinition& definition, std::string_view where)>
+        create_state;
+    entt::delegate<void(void* state, ServerWorld* world, const ChunkPos& pos, BlockStorage& blocks, const ColumnSlice& columns)> carve;
 };
 
 namespace carver_map::detail
@@ -28,8 +29,8 @@ template<typename T>
 void carver_map::add(std::string_view name)
 {
     CarverDefinition definition {};
-    definition.create_state = &Carver<T>::create_state;
-    definition.carve = &Carver<T>::carve;
+    definition.create_state.connect<&Carver<T>::create_state>();
+    definition.carve.connect<&Carver<T>::carve>();
 
     detail::add(name, definition);
 }
