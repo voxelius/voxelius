@@ -3,6 +3,7 @@
 #include "shared/component/transform.hh"
 
 #include "core/buffer.hh"
+#include "core/utils/angles.hh"
 
 #include "shared/constant.hh"
 #include "shared/coord.hh"
@@ -125,8 +126,9 @@ void Component<Transform>::interpolate(entt::registry& registry, entt::entity en
         return;
     }
 
+    auto yaw_delta = utils::wrap_angle_180(current->angles[1] - previous->angles[1]);
     interp->angles[0] = std::lerp(previous->angles[0], current->angles[0], alpha);
-    interp->angles[1] = std::lerp(previous->angles[1], current->angles[1], alpha);
+    interp->angles[1] = previous->angles[1] + yaw_delta * alpha;
     interp->angles[2] = std::lerp(previous->angles[2], current->angles[2], alpha);
 
     // Figure out previous chunk-local floating-point coordinates transformed

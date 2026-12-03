@@ -28,6 +28,7 @@
 #include "client/language.hh"
 #include "client/metrics.hh"
 #include "client/net/transmit.hh"
+#include "client/system/actor_anim.hh"
 #include "client/system/interpolation.hh"
 #include "client/system/player_target.hh"
 #include "client/system/pmove_client.hh"
@@ -134,6 +135,8 @@ void client_game::update(void)
     ZoneScoped;
 
     interpolation::update();
+
+    actor_anim::update();
 
     player_target::update();
 

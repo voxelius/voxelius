@@ -3,6 +3,13 @@
 
 #include "core/concepts.hh"
 
+class ModContext;
+
+namespace utils
+{
+ModContext* mod_context(lua_State* L);
+} // namespace utils
+
 namespace utils
 {
 template<std::size_t N>

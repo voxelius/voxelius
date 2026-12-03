@@ -12,6 +12,7 @@
 #include "shared/cvar/commands.hh"
 #include "shared/game.hh"
 #include "shared/splash.hh"
+#include "shared/world/actor_registry.hh"
 
 #include "client/api/libraries.hh"
 #include "client/boot.hh"
@@ -350,6 +351,7 @@ static void wrapped_main(int argc, char** argv)
         block_atlas::init_late();
         fluid_cache::init_late();
         bmodel_cache::init_late();
+        actor_registry::init_late();
 
         return true;
     });
@@ -431,13 +433,13 @@ static void wrapped_main(int argc, char** argv)
         else {
             zoned_fixed_update();
 
+            zoned_fixed_update_late();
+
             zoned_update();
 
             zoned_render();
 
             FrameMark;
-
-            zoned_fixed_update_late();
 
             zoned_update_late();
         }

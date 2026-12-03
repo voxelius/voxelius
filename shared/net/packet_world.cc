@@ -36,7 +36,7 @@ void packet::World_Blocks::encode(const World_Blocks& packet, WriteBuffer& buffe
     buffer.write_vector<std::int32_t, 3>(packet.cpos.cast<std::int32_t>());
     BlockStorage::encode_net(packet.blocks, buffer);
     LightStorage::encode_net(packet.light, buffer);
-    buffer.write<std::uint8_t>(packet.light_valid ? 1 : 0);
+    buffer.write<std::uint8_t>(packet.light_valid);
 }
 
 void packet::World_Blocks::decode(World_Blocks& packet, ReadBuffer& buffer)
@@ -99,7 +99,7 @@ void packet::World_Light::encode(const World_Light& packet, WriteBuffer& buffer)
 
     for(const auto& entry : packet.entries) {
         buffer.write_vector<std::int32_t, 3>(entry.cpos.cast<std::int32_t>());
-        buffer.write<std::uint8_t>(entry.full ? 1 : 0);
+        buffer.write<std::uint8_t>(entry.full);
 
         if(entry.full) {
             LightStorage::encode_net(entry.light, buffer);

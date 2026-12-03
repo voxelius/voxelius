@@ -18,11 +18,13 @@
 #include "client/screenshot.hh"
 #include "client/settings.hh"
 #include "client/shader_program.hh"
+#include "client/world/actor_renderer.hh"
 #include "client/world/chunk_renderer.hh"
 #include "client/world/chunk_vbo.hh"
 #include "client/world/cloud_renderer.hh"
 #include "client/world/outline.hh"
 #include "client/world/precip_renderer.hh"
+#include "client/world/skin_cache.hh"
 #include "client/world/sky_renderer.hh"
 
 struct LayerTarget final {
@@ -289,6 +291,7 @@ void client_head::detail::init_renderers(void)
     precip_renderer::init();
     sky_renderer::init();
     outline::init();
+    actor_renderer::init();
 }
 
 void client_head::init(void)
@@ -338,6 +341,9 @@ void client_head::init_late(void)
 
 void client_head::shutdown(void)
 {
+    actor_renderer::shutdown();
+    skin_cache::shutdown();
+
     outline::shutdown();
     sky_renderer::shutdown();
     precip_renderer::shutdown();
@@ -404,6 +410,8 @@ void client_head::render(void)
 
     chunk_renderer::prepare();
     chunk_renderer::render_opaque();
+
+    actor_renderer::render();
 
     client_game::render();
 

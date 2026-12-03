@@ -5,6 +5,7 @@
 #include "core/buffer.hh"
 #include "core/cvar/host.hh"
 #include "core/cvar/number.hh"
+#include "core/utils/angles.hh"
 
 #include "shared/component/head.hh"
 #include "shared/component/move_mode.hh"
@@ -21,8 +22,32 @@
 #include "server/universe.hh"
 #include "server/world/world.hh"
 
+constexpr static float BODY_TURN_RATE = 0.3f;
+constexpr static float BODY_HEAD_LIMIT = utils::radians(50.0f);
+constexpr static float BODY_MOVE_MIN_SPEED = 0.5f;
+constexpr static float BODY_MOVE_BEHIND_LIMIT = utils::radians(150.0f);
+
 static cvar::Number<float> s_pos_threshold { 128.0f, 0.0f, 65536.0f };
 static cvar::Number<float> s_vel_threshold { 128.0f, 0.0f, 65536.0f };
+
+static float body_target_yaw(float look_yaw, const Eigen::Vector3f& velocity)
+{
+    auto speed = std::hypot(velocity.x(), velocity.z());
+
+    if(speed < BODY_MOVE_MIN_SPEED) {
+        return look_yaw;
+    }
+
+    auto move_yaw = std::atan2(-velocity.x(), -velocity.z());
+    auto delta = utils::wrap_angle_180(move_yaw - look_yaw);
+
+    // A player who walks straight backwards keeps facing the look
+    if(std::abs(delta) > BODY_MOVE_BEHIND_LIMIT) {
+        return look_yaw;
+    }
+
+    return look_yaw + std::clamp(delta, -BODY_HEAD_LIMIT, BODY_HEAD_LIMIT);
+}
 
 static void send_full_update(entt::registry& registry, entt::entity entity)
 {
@@ -98,7 +123,19 @@ void pmove_validator::fixed_update_late(void)
                 registry.patch<Transform>(entity, [&](Transform& ptransform) {
                     ptransform.chunk = sim_data.chunk;
                     ptransform.local = sim_data.local;
-                    ptransform.angles.y() = sim_data.angles.y();
+
+                    auto look_yaw = sim_data.angles.y();
+                    auto target_yaw = body_target_yaw(look_yaw, sim_data.velocity);
+                    auto body_yaw = ptransform.angles.y();
+                    body_yaw += utils::wrap_angle_180(target_yaw - body_yaw) * BODY_TURN_RATE;
+
+                    auto head_delta = utils::wrap_angle_180(look_yaw - body_yaw);
+
+                    if(std::abs(head_delta) > BODY_HEAD_LIMIT) {
+                        body_yaw += head_delta - std::copysign(BODY_HEAD_LIMIT, head_delta);
+                    }
+
+                    ptransform.angles.y() = body_yaw;
                 });
 
                 registry.patch<Velocity>(entity, [&](Velocity& pvelocity) {

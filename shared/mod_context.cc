@@ -143,6 +143,11 @@ bool ModContext::initialize(std::span<const library_opener> libraries)
     }
 
     m_lua_state = std::shared_ptr<lua_State>(L, &lua_close);
+
+    lua_pushstring(L, constant::MOD_CONTEXT_KEY);
+    lua_pushlightuserdata(L, this);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+
     api_shared::open_lua_libraries(m_lua_state, this);
 
     for(const auto& opener : libraries) {
@@ -409,6 +414,76 @@ std::vector<TintDefinition> ModContext::take_tints(void)
 vx::hash_map<Identifier, tint_id_type> ModContext::take_tint_names(void)
 {
     return std::move(m_tint_names);
+}
+
+actor_model_id_type ModContext::find_actor_model(const Identifier& name) const
+{
+    auto it = m_actor_model_names.find(name);
+
+    if(it == m_actor_model_names.cend()) {
+        return ACTOR_MODEL_ID_NULL;
+    }
+
+    return it->second;
+}
+
+actor_model_id_type ModContext::register_actor_model(const Identifier& name, ActorModelDefinition def)
+{
+    if(m_actor_models.empty()) {
+        m_actor_models.emplace_back();
+    }
+
+    auto id = static_cast<actor_model_id_type>(m_actor_models.size());
+
+    m_actor_models.push_back(std::move(def));
+    m_actor_model_names.try_emplace(name, id);
+
+    return id;
+}
+
+std::vector<ActorModelDefinition> ModContext::take_actor_models(void)
+{
+    return std::move(m_actor_models);
+}
+
+vx::hash_map<Identifier, actor_model_id_type> ModContext::take_actor_model_names(void)
+{
+    return std::move(m_actor_model_names);
+}
+
+actor_skin_id_type ModContext::find_actor_skin(const Identifier& name) const
+{
+    auto it = m_actor_skin_names.find(name);
+
+    if(it == m_actor_skin_names.cend()) {
+        return ACTOR_SKIN_ID_NULL;
+    }
+
+    return it->second;
+}
+
+actor_skin_id_type ModContext::register_actor_skin(const Identifier& name, ActorSkinDefinition def)
+{
+    if(m_actor_skins.empty()) {
+        m_actor_skins.emplace_back();
+    }
+
+    auto id = static_cast<actor_skin_id_type>(m_actor_skins.size());
+
+    m_actor_skins.push_back(std::move(def));
+    m_actor_skin_names.try_emplace(name, id);
+
+    return id;
+}
+
+std::vector<ActorSkinDefinition> ModContext::take_actor_skins(void)
+{
+    return std::move(m_actor_skins);
+}
+
+vx::hash_map<Identifier, actor_skin_id_type> ModContext::take_actor_skin_names(void)
+{
+    return std::move(m_actor_skin_names);
 }
 
 class_id_type ModContext::find_class(const Identifier& name) const

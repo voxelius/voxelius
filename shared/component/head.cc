@@ -3,6 +3,7 @@
 #include "shared/component/head.hh"
 
 #include "core/buffer.hh"
+#include "core/utils/angles.hh"
 #include "core/utils/crc64.hh"
 
 #include "shared/entity/component_map.hh"
@@ -110,8 +111,9 @@ void Component<Head>::interpolate(entt::registry& registry, entt::entity entity,
         return;
     }
 
+    auto yaw_delta = utils::wrap_angle_180(current->angles[1] - previous->angles[1]);
     interp->angles[0] = std::lerp(previous->angles[0], current->angles[0], alpha);
-    interp->angles[1] = std::lerp(previous->angles[1], current->angles[1], alpha);
+    interp->angles[1] = previous->angles[1] + yaw_delta * alpha;
     interp->angles[2] = std::lerp(previous->angles[2], current->angles[2], alpha);
 
     interp->offset.x() = std::lerp(previous->offset.x(), current->offset.x(), alpha);

@@ -2,6 +2,7 @@
 #define EE38FCD4_F793_4446_9DCF_44B1285F9330
 
 #include "shared/entity/class_registry.hh"
+#include "shared/world/actor.hh"
 #include "shared/world/biome_registry.hh"
 #include "shared/world/block_registry.hh"
 #include "shared/world/fluid_registry.hh"
@@ -121,6 +122,18 @@ public:
     std::vector<TintDefinition> take_tints(void);
     vx::hash_map<Identifier, tint_id_type> take_tint_names(void);
 
+    actor_model_id_type find_actor_model(const Identifier& name) const;
+    actor_model_id_type register_actor_model(const Identifier& name, ActorModelDefinition def);
+
+    std::vector<ActorModelDefinition> take_actor_models(void);
+    vx::hash_map<Identifier, actor_model_id_type> take_actor_model_names(void);
+
+    actor_skin_id_type find_actor_skin(const Identifier& name) const;
+    actor_skin_id_type register_actor_skin(const Identifier& name, ActorSkinDefinition def);
+
+    std::vector<ActorSkinDefinition> take_actor_skins(void);
+    vx::hash_map<Identifier, actor_skin_id_type> take_actor_skin_names(void);
+
     class_id_type find_class(const Identifier& name) const;
     class_id_type register_class(const Identifier& name, ClassDefinition def);
 
@@ -144,6 +157,12 @@ private:
 
     std::vector<TintDefinition> m_tints;
     vx::hash_map<Identifier, tint_id_type> m_tint_names;
+
+    std::vector<ActorModelDefinition> m_actor_models;
+    vx::hash_map<Identifier, actor_model_id_type> m_actor_model_names;
+
+    std::vector<ActorSkinDefinition> m_actor_skins;
+    vx::hash_map<Identifier, actor_skin_id_type> m_actor_skin_names;
 
     std::vector<WeatherTypeDefinition> m_weathers;
     vx::hash_map<Identifier, weather_type_id> m_weather_names;

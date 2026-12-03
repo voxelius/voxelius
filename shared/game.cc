@@ -2,6 +2,8 @@
 
 #include "shared/game.hh"
 
+#include "shared/component/animation.hh"
+#include "shared/component/appearance.hh"
 #include "shared/component/collision.hh"
 #include "shared/component/head.hh"
 #include "shared/component/move_mode.hh"
@@ -9,6 +11,7 @@
 #include "shared/component/transform.hh"
 #include "shared/component/velocity.hh"
 #include "shared/mod_loader.hh"
+#include "shared/res/actor_model.hh"
 #include "shared/res/block_collision.hh"
 #include "shared/res/block_model.hh"
 #include "shared/res/feature.hh"
@@ -20,6 +23,7 @@
 
 void shared_game::init(void)
 {
+    ActorModel::register_resource();
     BlockCollision::register_resource();
     BlockModel::register_resource();
     Feature::register_resource();
@@ -28,6 +32,8 @@ void shared_game::init(void)
     Head::register_component();
     Velocity::register_component();
     Player::register_component();
+    Appearance::register_component();
+    Animation::register_component();
     MoveMode::register_component();
     Collision::register_component();
 

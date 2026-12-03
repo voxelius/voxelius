@@ -69,6 +69,8 @@ dofile("weather/overcast.lua")
 dofile("weather/rain.lua")
 dofile("weather/thunderstorm.lua")
 
+dofile("actor/player.lua")
+
 dofile("entity/player.lua")
 dofile("entity/test.lua")
 

@@ -67,6 +67,8 @@ static void on_entity_patch(const packet::Entity_Patch& packet)
     auto& registry = globals::world->registry();
     auto has_transform = false;
 
+    interpolation::snapshot(packet.entity);
+
     for(auto& it : packet.components) {
         buffer.reset(it.data);
 
@@ -82,8 +84,6 @@ static void on_entity_patch(const packet::Entity_Patch& packet)
             loading::on_local_patch();
         }
     }
-
-    msg::log_info("entity patch: id={} components={}", static_cast<std::uint64_t>(packet.entity), packet.components.size());
 }
 
 static void on_entity_remove(const packet::Entity_Remove& packet)

@@ -11,6 +11,7 @@
 #include "shared/constant.hh"
 #include "shared/entity/class_registry.hh"
 #include "shared/entity/required_class.hh"
+#include "shared/world/actor_registry.hh"
 #include "shared/world/biome_registry.hh"
 #include "shared/world/block_registry.hh"
 #include "shared/world/fluid_registry.hh"
@@ -343,6 +344,7 @@ void mod_loader::init(void)
         precip_registry::commit(ctx);
         weather_registry::commit(ctx);
         class_registry::commit(ctx);
+        actor_registry::commit(ctx);
     }
 
     fluid_registry::resolve_tints();
@@ -363,6 +365,7 @@ void mod_loader::shutdown(void)
     precip_registry::purge();
     biome_registry::purge();
     block_registry::purge();
+    actor_registry::purge();
     fluid_registry::purge();
     tint_registry::purge();
 }

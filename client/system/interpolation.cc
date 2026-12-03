@@ -76,3 +76,20 @@ void interpolation::snap(entt::entity entity)
         registry.emplace_or_replace<Velocity_Intr>(entity, *velocity);
     }
 }
+
+void interpolation::snapshot(entt::entity entity)
+{
+    auto& registry = globals::world->registry();
+
+    if(auto transform = registry.try_get<Transform>(entity)) {
+        registry.emplace_or_replace<Transform_Prev>(entity, *transform);
+    }
+
+    if(auto head = registry.try_get<Head>(entity)) {
+        registry.emplace_or_replace<Head_Prev>(entity, *head);
+    }
+
+    if(auto velocity = registry.try_get<Velocity>(entity)) {
+        registry.emplace_or_replace<Velocity_Prev>(entity, *velocity);
+    }
+}

@@ -6,6 +6,7 @@
 namespace constant
 {
 constexpr static std::string_view BUILTIN_NAME_SPACE = "builtin";
+constexpr static const char* MOD_CONTEXT_KEY = "VX_MOD_CONTEXT";
 } // namespace constant
 
 namespace constant

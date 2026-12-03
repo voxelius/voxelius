@@ -2,6 +2,7 @@
 
 #include "server/api/libraries.hh"
 
+#include "shared/api/actors_library.hh"
 #include "shared/api/biomes_library.hh"
 #include "shared/api/blocks_library.hh"
 #include "shared/api/entities_library.hh"
@@ -17,6 +18,7 @@
 void api_server::register_libraries(void)
 {
     mod_loader::add_library<&api_server::open_core>();
+    mod_loader::add_library<&api_shared::open_actors>();
     mod_loader::add_library<&api_shared::open_tints>();
     mod_loader::add_library<&api_shared::open_fluids>();
     mod_loader::add_library<&api_shared::open_blocks>();

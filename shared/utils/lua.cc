@@ -2,6 +2,21 @@
 
 #include "shared/utils/lua.hh"
 
+#include "shared/constant.hh"
+#include "shared/mod_context.hh"
+
+ModContext* utils::mod_context(lua_State* L)
+{
+    lua_pushstring(L, constant::MOD_CONTEXT_KEY);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+
+    auto context = static_cast<ModContext*>(lua_touserdata(L, -1));
+
+    lua_pop(L, 1);
+
+    return context;
+}
+
 template<std::size_t N>
 std::optional<Eigen::Vector<lua_Integer, N>> utils::require_ivec(lua_State* L, int idx)
 {
