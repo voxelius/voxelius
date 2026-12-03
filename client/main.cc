@@ -49,6 +49,7 @@
 #include "client/world/chunk_mesher.hh"
 #include "client/world/chunk_visibility.hh"
 #include "client/world/fluid_cache.hh"
+#include "client/world/precip_renderer.hh"
 #include "client/world/sky_renderer.hh"
 #include "client/world/skybox.hh"
 
@@ -487,6 +488,7 @@ static void wrapped_main(int argc, char** argv)
     threading::shutdown();
 
     sky_renderer::release_textures();
+    precip_renderer::release_textures();
 
     res::hard_purge();
 

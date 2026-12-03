@@ -514,7 +514,8 @@ void precip_renderer::init(void)
 
 void precip_renderer::shutdown(void)
 {
-    s_textures.clear();
+    release_textures();
+
     s_tint_ids.clear();
     s_vertices.clear();
     s_columns.clear();
@@ -527,6 +528,11 @@ void precip_renderer::shutdown(void)
     s_vao = 0;
 
     s_program.destroy();
+}
+
+void precip_renderer::release_textures(void)
+{
+    s_textures.clear();
 }
 
 void precip_renderer::render(void)
