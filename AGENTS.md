@@ -128,8 +128,10 @@ differently.
 - Do not dereference a smart pointer only to pass the object by reference to a helper. Give the helper a pointer or a local value
   instead; the call site then has no `*`, and the owner stays obvious. Write `parse_biome_source(result.get(), ...)`, not
   `parse_biome_source(*result, ...)`.
-- When a block of locals comes from deduction, keep them all on `auto`. Do not spell the type between them; put it in the
-  initializer instead: `auto elapsed = std::chrono::system_clock::duration(now.time_since_epoch());`.
+- When a block of consecutive locals comes from deduction, keep them all on `auto`. Do not spell the type between them; put
+  it in the initializer instead: `auto elapsed = std::chrono::system_clock::duration(now.time_since_epoch());`.
+- A lone local that only starts at zero has nothing to deduce. Write `std::size_t index = 0;`, not
+  `auto index = std::size_t(0);`. The initializer form is for a value that comes from an expression.
 - Test a pointer or a handle by itself when it must be present, and compare it with the null value when it must be absent: `if(ptr)` and
   `if(ptr == nullptr)`, `if(handle)` and `if(handle == BIOME_ID_NULL)`. A count follows the same split: `if(count)` and `if(count == 0)`.
   Never write the absent case as a negation or an inequality: no `if(!ptr)`, `if(!handle)`, `!= 0`, `!= nullptr`, `0 !=`, `nullptr !=`
