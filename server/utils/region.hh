@@ -30,7 +30,13 @@ struct std::hash<RegionKey> final {
 namespace utils
 {
 RegionPos region_of(const ChunkPos& pos);
+RegionPos region_of(const ChunkPosXZ& pos);
+} // namespace utils
+
+namespace utils
+{
 std::size_t region_slot(const ChunkPos& pos, const RegionPos& region);
+std::size_t region_slot(const ChunkPosXZ& pos, const RegionPos& region);
 } // namespace utils
 
 #endif /* AEA23A8B_5F80_4F74_A1B6_D0CB7811FB19 */

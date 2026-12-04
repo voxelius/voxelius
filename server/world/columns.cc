@@ -12,33 +12,10 @@
 
 #include "server/constant.hh"
 #include "server/utils/column.hh"
+#include "server/world/chunk_loader.hh"
 #include "server/world/world.hh"
-#include "server/world/zcol_file.hh"
 
 constexpr static std::string_view SLICES_SUBDIR = "slice";
-
-constexpr static std::size_t COLUMN_BYTES = 2 * sizeof(std::int32_t);
-
-static ChunkPosXZ region_of_xz(const ChunkPosXZ& cpos)
-{
-    return ChunkPosXZ(cpos.x() >> constant::REGION_SIZE_LOG2, cpos.y() >> constant::REGION_SIZE_LOG2);
-}
-
-static std::filesystem::path region_path(const ServerWorld* world, const ChunkPosXZ& region)
-{
-    auto ux = static_cast<std::uint32_t>(region.x());
-    auto uz = static_cast<std::uint32_t>(region.y());
-    auto name = std::format("R{:08X}{:08X}.zcol", ux, uz);
-    return world->root() / SLICES_SUBDIR / name;
-}
-
-static std::size_t slot_of(const ChunkPosXZ& cpos)
-{
-    auto region = region_of_xz(cpos);
-    auto lx = static_cast<std::size_t>(cpos.x() - (region.x() << constant::REGION_SIZE_LOG2));
-    auto lz = static_cast<std::size_t>(cpos.y() - (region.y() << constant::REGION_SIZE_LOG2));
-    return lz * constant::REGION_SIZE + lx;
-}
 
 static bool is_surface(World* world, const BlockPos& pos)
 {
@@ -127,73 +104,37 @@ void WorldColumns::init(ServerWorld* world)
     std::filesystem::create_directories(world->root() / SLICES_SUBDIR, error);
 }
 
-ZcolFile& WorldColumns::region_file(const ChunkPosXZ& cpos)
+void WorldColumns::encode(const ColumnSlice& columns, const BiomeSlice& biomes, WriteBuffer& buffer)
 {
-    auto region = region_of_xz(cpos);
-
-    auto it = m_regions.find(region);
-
-    if(it != m_regions.cend()) {
-        return *it->second;
+    for(auto& column : columns) {
+        Column::encode(column, buffer);
     }
 
-    auto file = std::make_unique<ZcolFile>(region_path(m_world, region));
-    auto& entry = *file;
-    m_regions.emplace(region, std::move(file));
-    return entry;
+    BiomeSlice::encode(biomes, buffer);
 }
 
-bool WorldColumns::read(const ChunkPosXZ& cpos, Chunk& chunk)
+bool WorldColumns::decode(ReadBuffer& buffer, ColumnSlice& columns, BiomeSlice& biomes)
 {
-    auto& file = region_file(cpos);
-
-    ReadBuffer buffer;
-    std::error_code error;
-
-    file.read_slot(slot_of(cpos), buffer, error);
-
-    if(error) {
-        msg::log_warning("columns {},{}: {}", cpos.x(), cpos.y(), error.message());
-        return false;
-    }
-
-    if(buffer.empty()) {
-        return false;
-    }
-
     // The payload carries no header of its own, so a short slot has to be
     // rejected here: reading past its end would hand back zeros as heights
     if(!buffer.has_records(static_cast<std::uint32_t>(constant::CHUNK_AREA), COLUMN_BYTES)) {
         return false;
     }
 
-    for(auto& column : chunk.columns) {
+    for(auto& column : columns) {
         Column::decode(column, buffer);
     }
 
-    BiomeSlice::decode(chunk.biomes, buffer);
+    BiomeSlice::decode(biomes, buffer);
     return true;
 }
 
-void WorldColumns::write(const ChunkPosXZ& cpos, const Chunk& chunk)
+void WorldColumns::apply(const ChunkPosXZ& cpos, const ColumnSlice& columns)
 {
-    auto& file = region_file(cpos);
-
-    WriteBuffer buffer;
-
-    for(const auto& column : chunk.columns) {
-        Column::encode(column, buffer);
-    }
-
-    BiomeSlice::encode(chunk.biomes, buffer);
-
-    std::error_code error;
-
-    file.write_slot(slot_of(cpos), buffer, error);
-
-    if(error) {
-        msg::log_warning("columns {},{}: {}", cpos.x(), cpos.y(), error.message());
-    }
+    auto& chunk = m_chunks[cpos];
+    chunk.columns = columns;
+    chunk.dirty = false;
+    m_dirty.erase(cpos);
 }
 
 WorldColumns::Chunk& WorldColumns::ensure(const ChunkPosXZ& cpos)
@@ -208,13 +149,11 @@ WorldColumns::Chunk& WorldColumns::ensure(const ChunkPosXZ& cpos)
 
     auto& chunk = m_chunks[cpos];
 
-    if(!read(cpos, chunk)) {
-        // The probe must not run on the main thread; the load and the generation tasks fill the map first
-        auto data = utils::column_probe(m_world, cpos);
-        chunk.columns = data->columns;
-        chunk.biomes = m_world->biomes(cpos);
-        chunk.dirty = true;
-    }
+    // The load task fills this cache, so a miss means the chunk
+    // was never requested and the generator answers instead of the disk
+    auto data = utils::column_probe(m_world, cpos);
+    chunk.columns = data->columns;
+    chunk.dirty = true;
 
     return chunk;
 }
@@ -246,7 +185,7 @@ void WorldColumns::erase(const ChunkPosXZ& cpos)
     }
 
     if(it->second.dirty) {
-        write(cpos, it->second);
+        chunk_loader::save_columns(m_world, cpos, it->second.columns);
         it->second.dirty = false;
     }
 
@@ -303,7 +242,7 @@ void WorldColumns::flush(void)
             continue;
         }
 
-        write(cpos, it->second);
+        chunk_loader::save_columns(m_world, cpos, it->second.columns);
         it->second.dirty = false;
     }
 
@@ -319,7 +258,7 @@ void WorldColumns::save(void)
             continue;
         }
 
-        write(cpos, chunk);
+        chunk_loader::save_columns(m_world, cpos, chunk.columns);
         chunk.dirty = false;
     }
 }

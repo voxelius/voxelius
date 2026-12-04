@@ -2,6 +2,8 @@
 
 #include "core/buffer.hh"
 
+#include "core/utils/compression.hh"
+
 constexpr static std::uint8_t COMPRESSION_NONE = 0;
 constexpr static std::uint8_t COMPRESSION_ZLIB = 1;
 
@@ -337,19 +339,13 @@ std::vector<std::byte> ReadBuffer::read_compressed(void)
     compressed.resize(payload_size);
     read_bytes(compressed);
 
-    std::vector<std::byte> result;
-    result.resize(raw_size);
-
-    auto out_size = static_cast<mz_ulong>(raw_size);
-    auto status = mz_uncompress(reinterpret_cast<unsigned char*>(result.data()), &out_size,
-        reinterpret_cast<const unsigned char*>(compressed.data()), static_cast<mz_ulong>(payload_size));
-
-    if(MZ_OK != status || out_size != raw_size) {
-        m_failed = true;
-        return {};
+    if(auto result = utils::decompress(compressed, raw_size)) {
+        return std::move(result.value());
     }
 
-    return result;
+    m_failed = true;
+
+    return {};
 }
 
 WriteBuffer::WriteBuffer(const WriteBuffer& other)
@@ -514,26 +510,18 @@ template void WriteBuffer::write_vector<float, 4>(const Eigen::Vector<float, 4>&
 
 void WriteBuffer::write_compressed(std::span<const std::byte> data)
 {
-    auto raw_size = static_cast<mz_ulong>(data.size());
-    auto compressed_size = mz_compressBound(raw_size);
+    auto compressed = utils::compress(data);
 
-    std::vector<std::byte> compressed;
-    compressed.resize(compressed_size);
-
-    auto status = mz_compress2(reinterpret_cast<unsigned char*>(compressed.data()), &compressed_size,
-        reinterpret_cast<const unsigned char*>(data.data()), raw_size, MZ_BEST_SPEED);
-    assert(MZ_OK == status);
-
-    if(compressed_size < raw_size) {
+    if(compressed.size() < data.size()) {
         write<std::uint8_t>(COMPRESSION_ZLIB);
-        write<std::uint32_t>(static_cast<std::uint32_t>(raw_size));
-        write<std::uint32_t>(static_cast<std::uint32_t>(compressed_size));
-        write_bytes(std::span(compressed.data(), static_cast<std::size_t>(compressed_size)));
+        write<std::uint32_t>(static_cast<std::uint32_t>(data.size()));
+        write<std::uint32_t>(static_cast<std::uint32_t>(compressed.size()));
+        write_bytes(compressed);
     }
     else {
         write<std::uint8_t>(COMPRESSION_NONE);
-        write<std::uint32_t>(static_cast<std::uint32_t>(raw_size));
-        write<std::uint32_t>(static_cast<std::uint32_t>(raw_size));
+        write<std::uint32_t>(static_cast<std::uint32_t>(data.size()));
+        write<std::uint32_t>(static_cast<std::uint32_t>(data.size()));
         write_bytes(data);
     }
 }

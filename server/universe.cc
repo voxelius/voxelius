@@ -15,6 +15,7 @@
 
 #include "server/globals.hh"
 #include "server/world/columns.hh"
+#include "server/world/regions.hh"
 #include "server/world/world.hh"
 #include "server/world/world_loader.hh"
 
@@ -147,6 +148,8 @@ void universe::shutdown(void)
     for(const auto& world : s_worlds) {
         world->columns().save();
     }
+
+    regions::flush();
 
     std::ostringstream config_stream;
     s_universe_config.save(config_stream);

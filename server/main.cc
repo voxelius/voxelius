@@ -51,6 +51,7 @@
 #include "server/world/layer_op_smooth.hh"
 #include "server/world/layer_op_voronoi.hh"
 #include "server/world/layer_op_zoom.hh"
+#include "server/world/regions.hh"
 #include "server/world/world.hh"
 #include "server/world/worldgen.hh"
 
@@ -263,6 +264,8 @@ static void wrapped_main(int argc, char** argv)
     // The world config is written last: every subsystem
     // that keeps state in it has already put its own there
     universe::shutdown();
+
+    regions::clear();
 
     host::shutdown();
 

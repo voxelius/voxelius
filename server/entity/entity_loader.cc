@@ -5,85 +5,10 @@
 #include "core/buffer.hh"
 #include "core/identifier.hh"
 
-#include "shared/component/transform.hh"
 #include "shared/entity/class_registry.hh"
 #include "shared/entity/component_map.hh"
-#include "shared/globals.hh"
 #include "shared/utils/entity.hh"
 #include "shared/world/world.hh"
-
-#include "server/constant.hh"
-#include "server/entity/zent_file.hh"
-#include "server/utils/region.hh"
-
-constexpr static std::size_t MAX_REGIONS = 32;
-
-struct EntityRegionEntry final {
-    explicit EntityRegionEntry(std::filesystem::path path);
-
-    std::mutex io_mutex; // TODO: threaded loading like in chunk_loader
-    ZentFile region_file;
-    std::chrono::steady_clock::time_point last_used;
-};
-
-static vx::hash_map<RegionKey, std::shared_ptr<EntityRegionEntry>> s_cache;
-
-static std::filesystem::path region_path(const World* world, const RegionPos& region)
-{
-    auto ux = std::bit_cast<std::uint32_t>(region.x());
-    auto uy = std::bit_cast<std::uint32_t>(region.y());
-    auto uz = std::bit_cast<std::uint32_t>(region.z());
-    auto name = std::format("R{:08X}{:08X}{:08X}.zent", ux, uy, uz);
-    return world->entity_dir() / name;
-}
-
-static std::shared_ptr<EntityRegionEntry> find_region(const World* world, const RegionPos& pos)
-{
-    RegionKey key {};
-    key.world = world;
-    key.pos = pos;
-
-    auto it = s_cache.find(key);
-
-    if(it == s_cache.cend()) {
-        return nullptr;
-    }
-
-    return it->second;
-}
-
-static std::shared_ptr<EntityRegionEntry> get_region(const World* world, const RegionPos& pos)
-{
-    if(auto entry = find_region(world, pos)) {
-        return entry;
-    }
-
-    RegionKey key {};
-    key.world = world;
-    key.pos = pos;
-
-    auto entry = std::make_shared<EntityRegionEntry>(region_path(world, pos));
-    entry->last_used = std::chrono::steady_clock::now();
-
-    if(s_cache.size() > MAX_REGIONS) {
-        auto oldest = s_cache.begin();
-        auto current = s_cache.begin();
-
-        while(current != s_cache.end()) {
-            if(current->second->last_used < oldest->second->last_used) {
-                oldest = current;
-            }
-
-            current = std::next(current);
-        }
-
-        s_cache.erase(oldest);
-    }
-
-    s_cache.insert_or_assign(RegionKey(key), std::shared_ptr(entry));
-
-    return entry;
-}
 
 static void encode_entity(entt::registry& registry, entt::entity entity, WriteBuffer& buffer)
 {
@@ -165,69 +90,28 @@ static void decode_entity(entt::registry& registry, ReadBuffer& buffer)
     }
 }
 
-EntityRegionEntry::EntityRegionEntry(std::filesystem::path path) : region_file(std::move(path))
-{
-    // empty
-}
-
-void entity_loader::save(World* world, const ChunkPos& pos, std::span<const entt::entity> entities)
+void entity_loader::encode(World* world, std::span<const entt::entity> entities, WriteBuffer& buffer)
 {
     assert(world);
 
     auto& registry = world->registry();
 
-    if(entities.empty()) {
-        return;
-    }
-
-    auto region = utils::region_of(pos);
-    auto slot = utils::region_slot(pos, region);
-
-    auto entry = get_region(world, region);
-
-    WriteBuffer buffer;
     buffer.write<std::uint32_t>(static_cast<std::uint32_t>(entities.size()));
 
     for(auto entity : entities) {
         encode_entity(registry, entity, buffer);
     }
-
-    std::scoped_lock io_lock(entry->io_mutex);
-    std::error_code error;
-
-    entry->region_file.write_slot(slot, buffer, error);
-
-    if(error) {
-        msg::log_warning("entities {},{}: {}", pos.x(), pos.z(), error.message());
-    }
 }
 
-void entity_loader::load(World* world, const ChunkPos& pos)
+void entity_loader::decode(World* world, ReadBuffer& buffer)
 {
     assert(world);
-
-    auto& registry = world->registry();
-
-    auto region = utils::region_of(pos);
-    auto slot = utils::region_slot(pos, region);
-
-    auto entry = get_region(world, region);
-
-    ReadBuffer buffer;
-    std::error_code error;
-
-    std::scoped_lock io_lock(entry->io_mutex);
-    entry->region_file.read_slot(slot, buffer, error);
-
-    if(error) {
-        msg::log_warning("entities {},{}: {}", pos.x(), pos.z(), error.message());
-        return;
-    }
 
     if(buffer.empty()) {
         return;
     }
 
+    auto& registry = world->registry();
     auto num_entities = buffer.read<std::uint32_t>();
 
     for(std::size_t i = 0; i < num_entities; ++i) {

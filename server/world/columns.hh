@@ -4,10 +4,10 @@
 #include "shared/world/biome_slice.hh"
 #include "shared/world/column.hh"
 
-#include "server/world/zcol_file.hh"
-
 class ServerWorld;
 class World;
+class ReadBuffer;
+class WriteBuffer;
 
 class ColumnUpdateEvent final {
 public:
@@ -27,9 +27,14 @@ class WorldColumns final {
 public:
     struct Chunk final {
         ColumnSlice columns;
-        BiomeSlice biomes;
         bool dirty { false };
     };
+
+    constexpr static std::uint32_t PAYLOAD_VERSION = 1;
+    constexpr static std::size_t COLUMN_BYTES = 2 * sizeof(std::int32_t);
+
+    static void encode(const ColumnSlice& columns, const BiomeSlice& biomes, WriteBuffer& buffer);
+    static bool decode(ReadBuffer& buffer, ColumnSlice& columns, BiomeSlice& biomes);
 
     WorldColumns(void) = default;
 
@@ -46,18 +51,13 @@ public:
     const Column* find(const BlockPosXZ& bpos) const;
 
     void touch(const BlockPos& bpos);
+    void apply(const ChunkPosXZ& cpos, const ColumnSlice& columns);
 
 private:
     Chunk& ensure(const ChunkPosXZ& cpos);
 
-    bool read(const ChunkPosXZ& cpos, Chunk& chunk);
-    void write(const ChunkPosXZ& cpos, const Chunk& chunk);
-
-    ZcolFile& region_file(const ChunkPosXZ& cpos);
-
     ServerWorld* m_world { nullptr };
     vx::hash_map<ChunkPosXZ, Chunk> m_chunks;
-    vx::hash_map<ChunkPosXZ, std::unique_ptr<ZcolFile>> m_regions;
     vx::hash_set<ChunkPosXZ> m_dirty;
     vx::hash_map<BlockPosXZ, Column> m_updates;
 };

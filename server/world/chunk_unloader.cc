@@ -2,6 +2,7 @@
 
 #include "server/world/chunk_unloader.hh"
 
+#include "core/buffer.hh"
 #include "core/config/ref.hh"
 
 #include "shared/component/transform.hh"
@@ -38,13 +39,14 @@ void chunk_unloader::fixed_update_late(void)
     std::vector<entt::entity> chunk_entities;
 
     for(const auto& world : universe::worlds()) {
+        auto world_ptr = world.get();
         auto& registry = world->registry();
         auto unloaded_columns = vx::hash_set<ChunkPosXZ>();
 
         boxes.clear();
 
         for(const auto& session : all_sessions) {
-            if(session.world.get() != static_cast<World*>(world.get())) {
+            if(session.world.get() != world_ptr) {
                 continue;
             }
 
@@ -98,7 +100,14 @@ void chunk_unloader::fixed_update_late(void)
                 }
             }
 
-            entity_loader::save(world.get(), pos, chunk_entities);
+            WriteBuffer entity_buffer;
+
+            if(!chunk_entities.empty()) {
+                entity_loader::encode(world_ptr, chunk_entities, entity_buffer);
+            }
+
+            auto entity_payload = std::span(entity_buffer.data(), entity_buffer.size());
+            chunk_loader::save_entities(world, pos, entity_payload);
 
             for(const auto entity : chunk_entities) {
                 registry.destroy(entity);

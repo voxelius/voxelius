@@ -14,21 +14,14 @@
 #include "server/entity/entity_loader.hh"
 #include "server/universe.hh"
 #include "server/utils/column.hh"
-#include "server/utils/region.hh"
+#include "server/world/columns.hh"
 #include "server/world/generator_map.hh"
+#include "server/world/regions.hh"
 #include "server/world/world.hh"
 #include "server/world/worldgen.hh"
-#include "server/world/zvox_file.hh"
 
-constexpr static std::size_t MAX_REGIONS = 32;
-
-struct RegionEntry final {
-    explicit RegionEntry(std::filesystem::path path);
-
-    std::mutex io_mutex;
-    ZvoxFile region_file;
-    std::atomic<std::chrono::steady_clock::time_point> last_used;
-};
+constexpr static std::uint32_t CHUNK_PAYLOAD_VERSION = 1;
+constexpr static std::uint32_t ENTITY_PAYLOAD_VERSION = 1;
 
 class LoadTask final : public Task {
 public:
@@ -41,7 +34,10 @@ private:
     std::shared_ptr<World> m_world;
     ChunkPos m_pos;
     Chunk::Snapshot m_snapshot;
+    ColumnSlice m_columns;
     std::unique_ptr<BiomeSlice> m_biomes;
+    ReadBuffer m_entities;
+    bool m_columns_valid { false };
     bool m_found { false };
 };
 
@@ -58,113 +54,18 @@ private:
     Chunk::Snapshot m_snapshot;
 };
 
-static std::shared_mutex s_cache_mutex;
-static vx::hash_map<RegionKey, std::shared_ptr<RegionEntry>> s_cache;
 static vx::hash_map<const World*, vx::hash_set<ChunkPos>> s_pending;
 static vx::hash_map<const World*, vx::hash_set<ChunkPos>> s_saving;
 static vx::hash_map<const World*, vx::hash_set<ChunkPos>> s_deferred;
 
-static std::filesystem::path region_path(const World* world, const RegionPos& region)
-{
-    auto ux = std::bit_cast<std::uint32_t>(region.x());
-    auto uy = std::bit_cast<std::uint32_t>(region.y());
-    auto uz = std::bit_cast<std::uint32_t>(region.z());
-    auto name = std::format("R{:08X}{:08X}{:08X}.zvox", ux, uy, uz);
-    return world->chunk_dir() / name;
-}
-
-static std::shared_ptr<RegionEntry> find_region(const World* world, const RegionPos& pos)
-{
-    RegionKey key {};
-    key.world = world;
-    key.pos = pos;
-
-    std::shared_lock lock(s_cache_mutex);
-
-    auto it = s_cache.find(key);
-
-    if(it == s_cache.cend()) {
-        return nullptr;
-    }
-
-    it->second->last_used.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
-
-    return it->second;
-}
-
-static std::shared_ptr<RegionEntry> get_region(const World* world, const RegionPos& pos)
-{
-    if(auto entry = find_region(world, pos)) {
-        return entry;
-    }
-
-    RegionKey key {};
-    key.world = world;
-    key.pos = pos;
-
-    std::unique_lock lock(s_cache_mutex);
-
-    // Another thread may have opened the region while this one waited for the
-    // exclusive lock. Opening the same file twice would give both instances their
-    // own stream and free-range bookkeeping, and their writes would corrupt each other
-    if(auto it = s_cache.find(key); it != s_cache.cend()) {
-        it->second->last_used.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
-        return it->second;
-    }
-
-    auto entry = std::make_shared<RegionEntry>(region_path(world, pos));
-    entry->last_used.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
-
-    s_cache.insert_or_assign(key, std::shared_ptr(entry));
-
-    return entry;
-}
-
-static void evict_stale(void)
-{
-    std::unique_lock lock(s_cache_mutex);
-
-    if(s_cache.size() > MAX_REGIONS) {
-        std::vector<std::pair<RegionKey, std::shared_ptr<RegionEntry>>> entries;
-        entries.reserve(s_cache.size());
-
-        for(const auto& it : s_cache) {
-            entries.emplace_back(it.first, it.second);
-        }
-
-        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-            return a.second->last_used.load(std::memory_order_relaxed) < b.second->last_used.load(std::memory_order_relaxed);
-        });
-
-        for(const auto& [key, entry] : entries) {
-            if(s_cache.size() <= MAX_REGIONS) {
-                break;
-            }
-
-            if(entry.use_count() <= 2) {
-                // Baseline while iterating this snapshot is 2 refs
-                // (s_cache's own + this local copy); anything above
-                // that means an in-flight task is still using it
-                s_cache.erase(key);
-            }
-        }
-    }
-}
-
 static void write_chunk(const World* world, const ChunkPos& pos, const Chunk::Snapshot& snapshot)
 {
-    auto region = utils::region_of(pos);
-    auto slot = utils::region_slot(pos, region);
-
-    auto entry = get_region(world, region);
-
     WriteBuffer buffer;
     Chunk::encode_dat(snapshot, buffer);
 
-    std::scoped_lock io_lock(entry->io_mutex);
+    auto payload = std::span(buffer.data(), buffer.size());
     std::error_code error;
-
-    entry->region_file.write_slot(slot, buffer, error);
+    regions::chunk().write(world, pos, CHUNK_PAYLOAD_VERSION, payload, error);
 
     if(error) {
         msg::log_warning("chunk {},{}: {}", pos.x(), pos.z(), error.message());
@@ -173,9 +74,11 @@ static void write_chunk(const World* world, const ChunkPos& pos, const Chunk::Sn
 
 static void finish_save(const std::shared_ptr<World>& world, const ChunkPos& pos)
 {
-    s_saving[world.get()].erase(pos);
+    auto world_ptr = world.get();
 
-    if(s_deferred[world.get()].erase(pos)) {
+    s_saving[world_ptr].erase(pos);
+
+    if(s_deferred[world_ptr].erase(pos)) {
         chunk_loader::request(world, pos);
     }
 }
@@ -211,17 +114,6 @@ static void on_chunk_light(const ChunkLightUpdateEvent& event)
     }
 }
 
-static void read_region_slot(RegionEntry& entry, std::size_t slot, ReadBuffer& buffer, std::error_code& error)
-{
-    std::scoped_lock io_lock(entry.io_mutex);
-    entry.region_file.read_slot(slot, buffer, error);
-}
-
-RegionEntry::RegionEntry(std::filesystem::path path) : region_file(std::move(path))
-{
-    // empty
-}
-
 LoadTask::LoadTask(std::shared_ptr<World> world, ChunkPos pos) : m_world(std::move(world)), m_pos(std::move(pos))
 {
     // empty
@@ -229,76 +121,97 @@ LoadTask::LoadTask(std::shared_ptr<World> world, ChunkPos pos) : m_world(std::mo
 
 LoadTask::~LoadTask(void)
 {
-    s_pending[m_world.get()].erase(m_pos);
+    auto world_ptr = m_world.get();
+    s_pending[world_ptr].erase(m_pos);
 }
 
 void LoadTask::process(void)
 {
     ZoneScopedN("chunk_loader::load");
 
-    auto region = utils::region_of(m_pos);
-    auto slot = utils::region_slot(m_pos, region);
-
-    auto entry = get_region(m_world.get(), region);
-
+    auto world_ptr = m_world.get();
+    std::uint32_t version = 0;
     ReadBuffer buffer;
     std::error_code error;
-
-    read_region_slot(*entry, slot, buffer, error);
+    regions::chunk().read(world_ptr, m_pos, version, buffer, error);
 
     if(error) {
         msg::log_warning("chunk {},{}: {}", m_pos.x(), m_pos.z(), error.message());
+        return;
     }
-    else if(!buffer.empty()) {
+
+    if(version != CHUNK_PAYLOAD_VERSION) {
+        return;
+    }
+
+    if(!buffer.empty()) {
         Chunk::decode_dat(m_snapshot, buffer);
         m_found = true;
     }
 
-    if(m_found) {
-        // A chunk file holds blocks, the tick schedule and light but no biomes,
-        // so a column loaded from disk has to rebuild them from the generator
-        // TODO: actually store biomes somewhere, maybe have specific region files
-        // biome storage; this would allow changing biomes for specific slices and
-        // even specific 2D block positions and actually preserving them across saves
-        auto world = std::static_pointer_cast<ServerWorld>(m_world);
-        auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
+    std::uint32_t entity_version = 0;
+    std::error_code entity_error;
+    regions::entity().read(world_ptr, m_pos, entity_version, m_entities, entity_error);
 
-        // Warm the height map here: the columns travel
-        // with the chunk and must not be probed on send
-        utils::column_probe(world.get(), cpos_xz);
+    if(entity_error || entity_version != ENTITY_PAYLOAD_VERSION) {
+        m_entities.reset(std::span<const std::byte> {});
+    }
 
-        if(m_world->has_biomes(cpos_xz)) {
-            return;
-        }
+    auto server_world = static_cast<ServerWorld*>(world_ptr);
 
-        auto chunk = world->sample_biomes(cpos_xz);
-        auto biomes = std::make_unique<BiomeSlice>(chunk->blocks);
+    auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
+    std::uint32_t column_version = 0;
+    ReadBuffer column_buffer;
+    std::error_code column_error;
+    regions::column().read(world_ptr, cpos_xz, column_version, column_buffer, column_error);
 
-        if(biomes->has_any()) {
-            m_biomes = std::move(biomes);
+    auto columns_loaded = false;
+    BiomeSlice biome_local {};
+
+    if(!column_error && column_version == WorldColumns::PAYLOAD_VERSION) {
+        columns_loaded = WorldColumns::decode(column_buffer, m_columns, biome_local);
+
+        if(columns_loaded && biome_local.has_any()) {
+            m_biomes = std::make_unique<BiomeSlice>(std::move(biome_local));
         }
     }
+
+    if(!columns_loaded) {
+        auto data = utils::column_probe(server_world, cpos_xz);
+        m_columns = data->columns;
+    }
+
+    m_columns_valid = true;
 }
 
 void LoadTask::finalize(void)
 {
     ZoneScopedN("chunk_loader::load_finalize");
 
+    auto world_ptr = m_world.get();
+    auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
+
+    if(m_biomes) {
+        m_world->insert_biomes(cpos_xz, std::move(*m_biomes));
+        m_biomes.reset();
+    }
+
+    if(m_columns_valid) {
+        auto server_world = std::static_pointer_cast<ServerWorld>(m_world);
+        server_world->columns().apply(cpos_xz, m_columns);
+        m_columns_valid = false;
+    }
+
     if(m_found) {
         auto chunk = m_world->create_chunk(m_pos);
         chunk->restore(std::move(m_snapshot), globals::current_tick);
 
-        if(m_biomes) {
-            auto cpos_xz = ChunkPosXZ(m_pos.x(), m_pos.z());
-            m_world->insert_biomes(cpos_xz, std::move(*m_biomes));
-            m_biomes.reset();
-        }
-
         // Not ChunkUpdateEvent: loaded-from-disk chunks are identical
         // to what's saved and must NOT be marked ChunkDirtyMarker
-        globals::dispatcher.trigger(ChunkReadyEvent(m_world.get(), m_pos, chunk));
+        globals::dispatcher.trigger(ChunkReadyEvent(world_ptr, m_pos, chunk));
 
-        entity_loader::load(m_world.get(), m_pos);
+        entity_loader::decode(world_ptr, m_entities);
+        m_entities.reset(std::span<const std::byte> {});
     }
     else {
         worldgen::request(m_world, m_pos);
@@ -315,7 +228,8 @@ void SaveTask::process(void)
 {
     ZoneScopedN("chunk_loader::save");
 
-    write_chunk(m_world.get(), m_pos, m_snapshot);
+    auto world_ptr = m_world.get();
+    write_chunk(world_ptr, m_pos, m_snapshot);
 }
 
 void SaveTask::finalize(void)
@@ -337,21 +251,22 @@ void chunk_loader::shutdown(void)
     threading::wait();
 
     for(const auto& world : universe::worlds()) {
+        auto world_ptr = world.get();
         auto& chunk_registry = world->chunk_registry();
         auto view = chunk_registry.view<ChunkComponent, ChunkDirtyMarker>();
 
         for(auto [entity, component] : view.each()) {
-            write_chunk(world.get(), component.position, component.ptr->snapshot(globals::current_tick));
+            auto snapshot = component.ptr->snapshot(globals::current_tick);
+            write_chunk(world_ptr, component.position, snapshot);
         }
     }
 
-    std::unique_lock lock(s_cache_mutex);
-    s_cache.clear();
+    regions::flush();
 }
 
 void chunk_loader::fixed_update(void)
 {
-    evict_stale();
+    regions::fixed_update();
 }
 
 void chunk_loader::request(const std::shared_ptr<World>& world, const ChunkPos& pos)
@@ -362,16 +277,17 @@ void chunk_loader::request(const std::shared_ptr<World>& world, const ChunkPos& 
         return;
     }
 
-    auto& pending = s_pending[world.get()];
+    auto world_ptr = world.get();
+    auto& pending = s_pending[world_ptr];
 
     if(pending.contains(pos)) {
         return;
     }
 
-    auto& saving = s_saving[world.get()];
+    auto& saving = s_saving[world_ptr];
 
     if(saving.contains(pos)) {
-        s_deferred[world.get()].emplace(pos);
+        s_deferred[world_ptr].emplace(pos);
         return;
     }
 
@@ -402,10 +318,44 @@ bool chunk_loader::save(const std::shared_ptr<World>& world, const ChunkPos& pos
 
     if(chunk_registry.all_of<ChunkDirtyMarker>(entity)) {
         chunk_registry.remove<ChunkDirtyMarker>(entity);
-        s_saving[world.get()].emplace(pos);
+
+        auto world_ptr = world.get();
+        s_saving[world_ptr].emplace(pos);
+
         threading::submit<SaveTask>(world, pos, chunk->snapshot(globals::current_tick));
         return true;
     }
 
     return false;
+}
+
+void chunk_loader::save_entities(const std::shared_ptr<World>& world, const ChunkPos& pos, std::span<const std::byte> payload)
+{
+    assert(world);
+
+    auto world_ptr = world.get();
+    std::error_code error;
+    regions::entity().write(world_ptr, pos, ENTITY_PAYLOAD_VERSION, payload, error);
+
+    if(error) {
+        msg::log_warning("entities {},{}: {}", pos.x(), pos.z(), error.message());
+    }
+}
+
+void chunk_loader::save_columns(World* world, const ChunkPosXZ& pos, const ColumnSlice& columns)
+{
+    assert(world);
+
+    auto& biomes = world->biomes(pos);
+
+    WriteBuffer buffer;
+    WorldColumns::encode(columns, biomes, buffer);
+
+    auto payload = std::span(buffer.data(), buffer.size());
+    std::error_code error;
+    regions::column().write(world, pos, WorldColumns::PAYLOAD_VERSION, payload, error);
+
+    if(error) {
+        msg::log_warning("columns {},{}: {}", pos.x(), pos.y(), error.message());
+    }
 }
