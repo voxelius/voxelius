@@ -128,7 +128,7 @@ static void push_vertex(std::vector<StarVertex>& vertices, const Eigen::Vector3f
 static void build_stars(void)
 {
     auto& visuals = utils::world_visuals();
-    auto star_count = std::size_t(0);
+    std::size_t star_count = 0;
 
     if(visuals.stars) {
         star_count = static_cast<std::size_t>(visuals.stars->count);
@@ -440,7 +440,7 @@ void sky_renderer::render(void)
     }
 
     auto& visuals = utils::world_visuals();
-    auto expected_count = std::uint32_t(0);
+    std::uint32_t expected_count = 0;
 
     if(visuals.stars) {
         expected_count = visuals.stars->count;

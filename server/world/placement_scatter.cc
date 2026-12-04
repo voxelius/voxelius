@@ -425,8 +425,8 @@ static BlockPos::value_type interaction_spacing(const BiomeScatterEntry* a, cons
 
 static BlockPos::value_type interaction_radius(const BiomeDefinition* biome, std::size_t entry_index)
 {
+    BlockPos::value_type result = 0;
     auto entry = &biome->scatter[entry_index];
-    auto result = BlockPos::value_type(0);
     auto count = biome->scatter.size();
 
     for(std::size_t index = 0; index < count; index += 1) {

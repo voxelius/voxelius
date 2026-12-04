@@ -75,7 +75,7 @@ std::optional<T> utils::parse_bitmask(const JSON_Value* value, std::span<const s
     const auto array = json_value_get_array(value);
     const auto count = json_array_get_count(array);
 
-    auto result = static_cast<T>(0);
+    T result = 0;
 
     for(std::size_t i = 0; i < count; ++i) {
         const auto raw = json_array_get_string(array, i);

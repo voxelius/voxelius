@@ -629,7 +629,7 @@ static void compose_right(void)
         push_line(s_lines_right, s_right_used, ALERT_COLOR, false, "Throttle: %.0f%%", throttle);
     }
 
-    auto recv_age_ms = static_cast<enet_uint32>(0);
+    enet_uint32 recv_age_ms = 0;
 
     if(globals::peer->lastReceiveTime) {
         recv_age_ms = enet_time_get() - globals::peer->lastReceiveTime;

@@ -178,7 +178,7 @@ Chunk::Snapshot Chunk::snapshot(std::uint64_t now) const
     result.light_valid = m_light_valid;
 
     for(const auto& [deadline, entry] : m_scheduled) {
-        auto remaining = std::uint64_t(0);
+        std::uint64_t remaining = 0;
 
         if(deadline > now) {
             remaining = deadline - now;

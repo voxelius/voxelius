@@ -177,7 +177,7 @@ static void update_walk(entt::registry& registry, entt::entity entity, World* wo
     Velocity& velocity, const Collision& collision, float frametime)
 {
     auto grounded = registry.try_get<GroundedFlag>(entity);
-    bool was_on_ground = grounded;
+    auto was_on_ground = static_cast<bool>(grounded);
     auto jump_requested = input.wishdir.y() > 0.0f;
 
     const BlockDefinition* support = nullptr;

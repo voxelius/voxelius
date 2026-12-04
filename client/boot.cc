@@ -474,7 +474,7 @@ static void draw_log(ImVec2 display, float alpha)
 
     auto right = display.x - EDGE_PADDING * scale;
     auto message_width = right - left - column;
-    auto index = std::size_t(0);
+    std::size_t index = 0;
 
     for(auto& line : s_log) {
         auto y = top + line_height * static_cast<float>(index);

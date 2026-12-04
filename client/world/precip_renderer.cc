@@ -608,7 +608,7 @@ void precip_renderer::render(void)
 
     glActiveTexture(GL_TEXTURE0);
 
-    auto drawn_vertices = std::size_t(0);
+    std::size_t drawn_vertices = 0;
 
     for(const auto& range : s_ranges) {
         auto it = s_textures.find(range.definition->id);
