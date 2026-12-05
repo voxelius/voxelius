@@ -8,7 +8,7 @@
 
 #include "server/constant.hh"
 
-constexpr static std::string_view SLICES_SUBDIR = "slice";
+constexpr static std::size_t MAX_OPEN_REGIONS = 32;
 
 static std::size_t slot_count_of(region_kind kind)
 {
@@ -19,12 +19,18 @@ static std::size_t slot_count_of(region_kind kind)
     return constant::REGION_VOLUME;
 }
 
+static void warn_flush_error(const PagedFile& file, const std::error_code& error)
+{
+    auto path = file.path().generic_string();
+    msg::log_warning("{}: {}", path, error.message());
+}
+
 RegionEntry::RegionEntry(PagedFile file) : file(std::move(file))
 {
     last_used.store(std::chrono::steady_clock::time_point {}, std::memory_order_relaxed);
 }
 
-RegionStore::RegionStore(RegionStoreInfo info) : m_info(std::move(info))
+RegionStore::RegionStore(region_kind kind, std::uint32_t magic) : m_kind(kind), m_magic(magic)
 {
     // empty
 }
@@ -71,27 +77,27 @@ void RegionStore::write_entry(const World* world, const T& pos, std::uint32_t ve
 
 void RegionStore::read(const World* world, const ChunkPos& pos, std::uint32_t& version, ReadBuffer& buffer, std::error_code& error)
 {
-    assert(m_info.kind != region_kind::COLUMN);
+    assert(m_kind != region_kind::COLUMN);
     read_entry(world, pos, version, buffer, error);
 }
 
 void RegionStore::read(const World* world, const ChunkPosXZ& pos, std::uint32_t& version, ReadBuffer& buffer, std::error_code& error)
 {
-    assert(m_info.kind == region_kind::COLUMN);
+    assert(m_kind == region_kind::COLUMN);
     read_entry(world, pos, version, buffer, error);
 }
 
 void RegionStore::write(const World* world, const ChunkPos& pos, std::uint32_t version, std::span<const std::byte> data,
     std::error_code& error)
 {
-    assert(m_info.kind != region_kind::COLUMN);
+    assert(m_kind != region_kind::COLUMN);
     write_entry(world, pos, version, data, error);
 }
 
 void RegionStore::write(const World* world, const ChunkPosXZ& pos, std::uint32_t version, std::span<const std::byte> data,
     std::error_code& error)
 {
-    assert(m_info.kind == region_kind::COLUMN);
+    assert(m_kind == region_kind::COLUMN);
     write_entry(world, pos, version, data, error);
 }
 
@@ -125,9 +131,9 @@ std::shared_ptr<RegionEntry> RegionStore::get(const World* world, const RegionPo
     auto path = region_path(world, region);
 
     PagedFileInfo info {};
-    info.magic = m_info.magic;
-    info.format_version = m_info.format_version;
-    info.slot_count = static_cast<std::uint16_t>(slot_count_of(m_info.kind));
+    info.magic = m_magic;
+    info.format_version = constant::REGION_FORMAT_VERSION;
+    info.slot_count = static_cast<std::uint16_t>(slot_count_of(m_kind));
 
     auto opened = PagedFile::open(path, std::move(info));
 
@@ -182,7 +188,7 @@ void RegionStore::flush(void)
         entry->file.flush(error);
 
         if(error) {
-            msg::log_warning("{}: {}", entry->file.path().generic_string(), error.message());
+            warn_flush_error(entry->file, error);
         }
     }
 }
@@ -191,7 +197,7 @@ void RegionStore::evict_stale(void)
 {
     std::unique_lock lock(m_mutex);
 
-    if(m_cache.size() <= m_info.max_open) {
+    if(m_cache.size() <= MAX_OPEN_REGIONS) {
         return;
     }
 
@@ -207,7 +213,7 @@ void RegionStore::evict_stale(void)
     });
 
     for(const auto& [key, entry] : entries) {
-        if(m_cache.size() <= m_info.max_open) {
+        if(m_cache.size() <= MAX_OPEN_REGIONS) {
             break;
         }
 
@@ -215,6 +221,18 @@ void RegionStore::evict_stale(void)
         // and the cache itself. Anything above that means a task still uses it
         if(entry.use_count() > 2) {
             continue;
+        }
+
+        std::scoped_lock io_lock(entry->io_mutex);
+
+        if(entry->file.dirty()) {
+            std::error_code error;
+            entry->file.flush(error);
+
+            if(error) {
+                warn_flush_error(entry->file, error);
+                continue;
+            }
         }
 
         m_cache.erase(key);
@@ -233,12 +251,12 @@ std::filesystem::path RegionStore::region_path(const World* world, const RegionP
     auto uy = static_cast<std::uint32_t>(region.y());
     auto uz = static_cast<std::uint32_t>(region.z());
 
-    if(region_kind::COLUMN == m_info.kind) {
+    if(region_kind::COLUMN == m_kind) {
         auto name = std::format("R{:08X}{:08X}.zcol", ux, uz);
-        return world->root() / SLICES_SUBDIR / name;
+        return world->root() / constant::SLICES_SUBDIR / name;
     }
 
-    if(region_kind::ENTITY == m_info.kind) {
+    if(region_kind::ENTITY == m_kind) {
         auto name = std::format("R{:08X}{:08X}{:08X}.zent", ux, uy, uz);
         return world->entity_dir() / name;
     }

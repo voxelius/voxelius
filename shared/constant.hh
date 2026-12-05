@@ -11,6 +11,13 @@ constexpr static const char* MOD_CONTEXT_KEY = "VX_MOD_CONTEXT";
 
 namespace constant
 {
+constexpr static std::string_view CHUNKS_SUBDIR = "chunk";
+constexpr static std::string_view ENTITIES_SUBDIR = "entity";
+constexpr static std::string_view SLICES_SUBDIR = "slice";
+} // namespace constant
+
+namespace constant
+{
 constexpr static std::size_t CHUNK_SIZE = 16;
 constexpr static std::size_t CHUNK_AREA = CHUNK_SIZE * CHUNK_SIZE;
 constexpr static std::size_t CHUNK_VOLUME = CHUNK_AREA * CHUNK_SIZE;

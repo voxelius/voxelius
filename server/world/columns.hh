@@ -30,7 +30,6 @@ public:
         bool dirty { false };
     };
 
-    constexpr static std::uint32_t PAYLOAD_VERSION = 1;
     constexpr static std::size_t COLUMN_BYTES = 2 * sizeof(std::int32_t);
 
     static void encode(const ColumnSlice& columns, const BiomeSlice& biomes, WriteBuffer& buffer);

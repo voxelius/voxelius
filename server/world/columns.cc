@@ -15,8 +15,6 @@
 #include "server/world/chunk_loader.hh"
 #include "server/world/world.hh"
 
-constexpr static std::string_view SLICES_SUBDIR = "slice";
-
 static bool is_surface(World* world, const BlockPos& pos)
 {
     auto definition = block_registry::find_definition(world->get_block(pos));
@@ -101,7 +99,7 @@ void WorldColumns::init(ServerWorld* world)
     m_world = world;
 
     std::error_code error;
-    std::filesystem::create_directories(world->root() / SLICES_SUBDIR, error);
+    std::filesystem::create_directories(world->root() / constant::SLICES_SUBDIR, error);
 }
 
 void WorldColumns::encode(const ColumnSlice& columns, const BiomeSlice& biomes, WriteBuffer& buffer)

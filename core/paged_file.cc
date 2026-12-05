@@ -162,9 +162,9 @@ void PagedFile::write(std::size_t slot, std::uint32_t version, std::span<const s
 
     auto compressed = utils::compress(data);
 
-    if(compressed.size() < data.size()) {
+    if(compressed.has_value() && compressed->size() < data.size()) {
         pending.compressed = true;
-        pending.data = std::move(compressed);
+        pending.data = std::move(compressed.value());
     }
     else {
         pending.compressed = false;
@@ -217,8 +217,6 @@ void PagedFile::load(std::error_code& error)
     utils::read_file(m_path, image, error);
 
     if(error) {
-        recover();
-        error.clear();
         return;
     }
 
@@ -276,45 +274,50 @@ void PagedFile::store(std::error_code& error)
         if(pending == m_pending.cend()) {
             auto stored = m_slots.find(slot);
             assert(stored != m_slots.cend());
-            entry = stored->second;
-            bytes = std::span<const std::byte>(m_image).subspan(stored->second.offset, stored->second.size);
+
+            entry.version = stored->second.version;
+            entry.uncompressed_size = stored->second.uncompressed_size;
+            entry.compressed = stored->second.compressed;
+
+            auto image_bytes = std::span<const std::byte>(m_image);
+            bytes = image_bytes.subspan(stored->second.offset, stored->second.size);
         }
         else {
             entry.version = pending->second.version;
             entry.uncompressed_size = pending->second.uncompressed_size;
             entry.compressed = pending->second.compressed;
             bytes = pending->second.data;
-            entry.checksum = utils::crc64(bytes);
-
-            entry.offset = static_cast<std::uint32_t>(cursor);
-            entry.size = static_cast<std::uint32_t>(bytes.size());
-
-            data.write_bytes(bytes);
-
-            auto padding = padding_for(cursor + entry.size);
-
-            for(std::size_t i = 0; i < padding; ++i) {
-                data.write<std::byte>(static_cast<std::byte>(0x00));
-            }
-
-            cursor += entry.size + padding;
-            encode_entry(table, slot, entry);
         }
 
-        auto used = static_cast<std::uint32_t>(slots.size());
-        auto image = encode_image(m_info, used, table, data);
-        utils::write_file(m_path, image, error);
+        entry.offset = static_cast<std::uint32_t>(cursor);
+        entry.size = static_cast<std::uint32_t>(bytes.size());
+        entry.checksum = utils::crc64(bytes);
 
-        if(error) {
-            return;
+        data.write_bytes(bytes);
+
+        auto padding = padding_for(cursor + entry.size);
+
+        for(std::size_t i = 0; i < padding; ++i) {
+            data.write<std::byte>(static_cast<std::byte>(0x00));
         }
 
-        m_image = std::move(image);
-        m_slots.clear();
-        m_pending.clear();
-        m_erased.clear();
-        parse_image();
+        cursor += entry.size + padding;
+        encode_entry(table, slot, entry);
     }
+
+    auto used = static_cast<std::uint32_t>(slots.size());
+    auto image = encode_image(m_info, used, table, data);
+    utils::write_file(m_path, image, error);
+
+    if(error) {
+        return;
+    }
+
+    m_image = std::move(image);
+    m_slots.clear();
+    m_pending.clear();
+    m_erased.clear();
+    parse_image();
 }
 
 void PagedFile::parse_image(void)

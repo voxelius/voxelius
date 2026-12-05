@@ -106,8 +106,7 @@ void chunk_unloader::fixed_update_late(void)
                 entity_loader::encode(world_ptr, chunk_entities, entity_buffer);
             }
 
-            auto entity_payload = std::span(entity_buffer.data(), entity_buffer.size());
-            chunk_loader::save_entities(world, pos, entity_payload);
+            chunk_loader::save_entities(world.get(), pos, entity_buffer.as_const_span());
 
             for(const auto entity : chunk_entities) {
                 registry.destroy(entity);

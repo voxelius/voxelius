@@ -3,7 +3,7 @@
 
 namespace utils
 {
-std::vector<std::byte> compress(std::span<const std::byte> data);
+std::optional<std::vector<std::byte>> compress(std::span<const std::byte> data);
 std::optional<std::vector<std::byte>> decompress(std::span<const std::byte> data, std::size_t size);
 } // namespace utils
 

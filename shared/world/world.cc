@@ -5,6 +5,7 @@
 #include "core/msg/log.hh"
 #include "core/utils/filesystem.hh"
 
+#include "shared/constant.hh"
 #include "shared/entity/component_map.hh"
 #include "shared/globals.hh"
 #include "shared/utils/coord.hh"
@@ -14,8 +15,6 @@
 #include "shared/world/precip.hh"
 
 constexpr static std::string_view CONFIG_FILE = "world.conf";
-constexpr static std::string_view CHUNKS_SUBDIR = "chunk";
-constexpr static std::string_view ENTITIES_SUBDIR = "entity";
 
 constexpr static float WEATHER_COOLING = 2.0f;
 constexpr static float WEATHER_SATURATION = 0.98f;
@@ -85,8 +84,8 @@ World::World(std::shared_ptr<const WorldDefinition> definition) : m_definition(s
 void World::set_root(std::filesystem::path root)
 {
     m_root = std::move(root);
-    m_chunk_dir = m_root / CHUNKS_SUBDIR;
-    m_entity_dir = m_root / ENTITIES_SUBDIR;
+    m_chunk_dir = m_root / constant::CHUNKS_SUBDIR;
+    m_entity_dir = m_root / constant::ENTITIES_SUBDIR;
 }
 
 void World::set_definition(std::shared_ptr<const WorldDefinition> definition)

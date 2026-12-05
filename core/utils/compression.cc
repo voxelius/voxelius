@@ -2,10 +2,10 @@
 
 #include "core/utils/compression.hh"
 
-std::vector<std::byte> utils::compress(std::span<const std::byte> data)
+std::optional<std::vector<std::byte>> utils::compress(std::span<const std::byte> data)
 {
     if(data.empty()) {
-        return {};
+        return std::vector<std::byte> {};
     }
 
     auto input_size = static_cast<mz_ulong>(data.size());
@@ -22,9 +22,8 @@ std::vector<std::byte> utils::compress(std::span<const std::byte> data)
         result.resize(static_cast<std::size_t>(output_size));
         return result;
     }
-    else {
-        return {};
-    }
+
+    return std::nullopt;
 }
 
 std::optional<std::vector<std::byte>> utils::decompress(std::span<const std::byte> data, std::size_t size)

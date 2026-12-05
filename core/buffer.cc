@@ -512,11 +512,11 @@ void WriteBuffer::write_compressed(std::span<const std::byte> data)
 {
     auto compressed = utils::compress(data);
 
-    if(compressed.size() < data.size()) {
+    if(compressed.has_value() && compressed->size() < data.size()) {
         write<std::uint8_t>(COMPRESSION_ZLIB);
         write<std::uint32_t>(static_cast<std::uint32_t>(data.size()));
-        write<std::uint32_t>(static_cast<std::uint32_t>(compressed.size()));
-        write_bytes(compressed);
+        write<std::uint32_t>(static_cast<std::uint32_t>(compressed->size()));
+        write_bytes(compressed.value());
     }
     else {
         write<std::uint8_t>(COMPRESSION_NONE);

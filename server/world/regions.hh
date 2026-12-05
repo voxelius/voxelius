@@ -5,9 +5,9 @@
 
 namespace regions
 {
-RegionStore& chunk(void);
-RegionStore& entity(void);
-RegionStore& column(void);
+extern RegionStore& chunk;
+extern RegionStore& entity;
+extern RegionStore& column;
 } // namespace regions
 
 namespace regions

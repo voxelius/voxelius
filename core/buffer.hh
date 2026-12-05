@@ -57,6 +57,9 @@ public:
     constexpr std::size_t size(void) const;
     constexpr const std::byte* data(void) const;
 
+    constexpr std::span<const std::byte> as_const_span(void) const;
+    constexpr std::span<std::byte> as_writable_span(void);
+
     void reset(void);
 
     void write_buffer(const WriteBuffer& other);
@@ -128,6 +131,16 @@ constexpr std::size_t WriteBuffer::size(void) const
 constexpr const std::byte* WriteBuffer::data(void) const
 {
     return m_vector.data();
+}
+
+constexpr std::span<const std::byte> WriteBuffer::as_const_span(void) const
+{
+    return std::span<const std::byte>(m_vector);
+}
+
+constexpr std::span<std::byte> WriteBuffer::as_writable_span(void)
+{
+    return std::span<std::byte>(m_vector);
 }
 
 #endif /* C7541CDE_1304_48E6_BC70_123F817E41E3 */

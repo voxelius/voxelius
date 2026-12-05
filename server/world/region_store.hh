@@ -11,13 +11,6 @@ enum class region_kind {
     COLUMN,
 };
 
-struct RegionStoreInfo final {
-    region_kind kind;
-    std::uint32_t magic;
-    std::uint16_t format_version;
-    std::size_t max_open;
-};
-
 class RegionEntry final {
 public:
     explicit RegionEntry(PagedFile file);
@@ -29,7 +22,7 @@ public:
 
 class RegionStore final {
 public:
-    explicit RegionStore(RegionStoreInfo info);
+    RegionStore(region_kind kind, std::uint32_t magic);
 
     RegionStore(const RegionStore& other) = delete;
     RegionStore& operator=(const RegionStore& other) = delete;
@@ -57,7 +50,8 @@ private:
     std::filesystem::path region_path(const World* world, const RegionPos& region) const;
     void warn_once(const std::filesystem::path& path, std::string_view reason);
 
-    RegionStoreInfo m_info;
+    region_kind m_kind;
+    std::uint32_t m_magic;
     std::shared_mutex m_mutex;
     std::mutex m_warn_mutex;
     vx::hash_map<RegionKey, std::shared_ptr<RegionEntry>> m_cache;
