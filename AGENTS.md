@@ -130,8 +130,8 @@ differently.
   `parse_biome_source(*result, ...)`.
 - When a block of consecutive locals comes from deduction, keep them all on `auto`. Do not spell the type between them; put
   it in the initializer instead: `auto elapsed = std::chrono::system_clock::duration(now.time_since_epoch());`.
-- A lone local that only starts at zero has nothing to deduce. Write `std::size_t index = 0;`, not
-  `auto index = std::size_t(0);`. The initializer form is for a value that comes from an expression.
+- A lone local whose type matters spells that type in the declaration: `std::size_t index = 0;`, not
+  `auto index = std::size_t(0);`. A lone local whose exact type does not matter may keep `auto`: `auto width = 640;`.
 - Test a pointer or a handle by itself when it must be present, and compare it with the null value when it must be absent: `if(ptr)` and
   `if(ptr == nullptr)`, `if(handle)` and `if(handle == BIOME_ID_NULL)`. A count follows the same split: `if(count)` and `if(count == 0)`.
   Never write the absent case as a negation or an inequality: no `if(!ptr)`, `if(!handle)`, `!= 0`, `!= nullptr`, `0 !=`, `nullptr !=`
